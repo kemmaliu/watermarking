@@ -1,0 +1,72 @@
+{
+  "gumbel": {
+    "teacher_watermarked": {
+      "n_samples": 200,
+      "detect_rate": 1.0,
+      "alpha": 0.01,
+      "median_pvalue": 4.889136299615382e-80,
+      "mean_log10_pvalue": -79.92843099403824,
+      "mean_z_per_token": 2.80492076299783,
+      "mean_scored_tokens": 120.76,
+      "rep3_rate": 0.06888888888888889,
+      "teacher_ppl": 19.263800089339238
+    },
+    "teacher_plain": {
+      "n_samples": 200,
+      "detect_rate": 0.025,
+      "alpha": 0.01,
+      "median_pvalue": 0.4682739946809604,
+      "mean_log10_pvalue": -0.49634787074427394,
+      "mean_z_per_token": 0.012765226016869307,
+      "mean_scored_tokens": 127.575,
+      "rep3_rate": 0.014325396825396828,
+      "teacher_ppl": 23.09854173964028
+    },
+    "student_base": {
+      "n_samples": 200,
+      "detect_rate": 0.0,
+      "alpha": 0.01,
+      "median_pvalue": 0.5510403330690095,
+      "mean_log10_pvalue": -0.408863341308362,
+      "mean_z_per_token": -0.0039194628902690515,
+      "mean_scored_tokens": 127.265,
+      "rep3_rate": 0.018492063492063494,
+      "teacher_ppl": 48.07111764050496
+    }
+  },
+  "inverse": {
+    "teacher_watermarked": {
+      "n_samples": 200,
+      "detect_rate": 1.0,
+      "alpha": 0.01,
+      "median_pvalue": 1.1102230246251565e-16,
+      "mean_log10_pvalue": -148.03684203956757,
+      "mean_z_per_token": 0.7403999804434391,
+      "mean_scored_tokens": 124.965,
+      "rep3_rate": 0.03595238095238096,
+      "teacher_ppl": 22.687766036634955
+    },
+    "teacher_plain": {
+      "n_samples": 200,
+      "detect_rate": 0.025,
+      "alpha": 0.01,
+      "median_pvalue": 0.5088853634964745,
+      "mean_log10_pvalue": -0.4639552273613214,
+      "mean_z_per_token": 0.0031705563101352184,
+      "mean_scored_tokens": 127.575,
+      "rep3_rate": 0.014325396825396828,
+      "teacher_ppl": 23.098541959925136
+    },
+    "student_base": {
+      "n_samples": 200,
+      "detect_rate": 0.005,
+      "alpha": 0.01,
+      "median_pvalue": 0.48463246649065905,
+      "mean_log10_pvalue": -0.45496261571072627,
+      "mean_z_per_token": 0.005361296989652803,
+      "mean_scored_tokens": 127.265,
+      "rep3_rate": 0.018492063492063494,
+      "teacher_ppl": 48.07111764050496
+    }
+  }
+}
