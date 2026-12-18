@@ -42,6 +42,42 @@ def run_dir(cfg) -> Path:
     return d
 
 
+# Settings that determine the cached prompts / teacher data / controls in a run dir.
+DATA_KEYS = ("seed", "teacher", "student", "watermark", "prompts", "generation")
+
+
+def _data_settings(cfg) -> dict:
+    out = {k: copy.deepcopy(cfg.get(k)) for k in DATA_KEYS}
+    if isinstance(out["generation"], dict):
+        out["generation"].pop("batch_size", None)  # throughput only
+    return out
+
+
+def save_config(cfg, path):
+    Path(path).write_text(yaml.safe_dump(cfg, sort_keys=False))
+
+
+def check_run_config(cfg):
+    """Record the config of a new run dir; refuse to reuse cached outputs made under other settings.
+
+    Stages skip work whose outputs exist, so without this check a rerun with e.g. a different
+    watermark.context_width would silently reuse the old teacher data.
+    """
+    d = run_dir(cfg)
+    path = d / "config.yaml"
+    if not path.exists():
+        if any(d.iterdir()):
+            print(f"WARNING: {d} predates config recording; can't verify its cached outputs match this config")
+            return
+        save_config(cfg, path)
+        return
+    old, new = _data_settings(yaml.safe_load(path.read_text())), _data_settings(cfg)
+    diff = [k for k in DATA_KEYS if old[k] != new[k]]
+    if diff:
+        raise RuntimeError(f"{d} was made with different {diff} settings (see {path}). "
+                           f"Use a new exp_name, or delete the run dir to redo it.")
+
+
 def sweep_jobs(cfg) -> list:
     """Cartesian product (watermark, lambda); a SLURM array index selects one entry."""
     return [(wm, float(lam)) for wm in cfg["watermarks"] for lam in cfg["lambdas"]]

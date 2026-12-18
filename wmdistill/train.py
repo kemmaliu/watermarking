@@ -37,6 +37,13 @@ def collate(samples, pad_id, train_on_prompt=False):
     return ids, attn, loss_mask, prompt_lens
 
 
+def completion_mask(loss_mask, prompt_lens):
+    """[B, L-1] mask over next-token targets that are completion tokens (the watermarked ones)."""
+    L = loss_mask.shape[1]
+    pos = torch.arange(1, L, device=loss_mask.device)[None, :]
+    return loss_mask[:, 1:] & (pos >= prompt_lens.to(loss_mask.device)[:, None])
+
+
 def _expected_and_realized(logits, seeds, targets, wm: Watermark):
     z = wm.standardized_score_vectors(seeds)  # [n, V], constant w.r.t. parameters
     expected = (torch.softmax(logits.float(), dim=-1) * z).sum(-1)
@@ -68,6 +75,34 @@ def stat_loss(logits, seeds, targets, seq_idx, n_seq, wm: Watermark, mode="match
     return loss, {"student_z": float(E_seq.mean()), "teacher_z": float(R_seq.mean())}
 
 
+@torch.no_grad()
+def expected_score(model, samples, wm: Watermark, pad_id, batch_size, device, chunk=256):
+    """Teacher-forced diagnostic on watermarked text, averaged over completion tokens:
+
+        expected_z = mean_t sum_w p_model(w | y_<t) z_t(w)   how much the model favors the key's tokens
+        realized_z = mean_t z_t(Y_t)                         score of the text itself
+
+    On training text, expected_z > 0 can come from memorizing those sequences. On held-out teacher
+    text it measures whether the model learned the key's preferences in contexts it never saw.
+    No dedup of repeated (context, token) pairs, unlike detection.
+    """
+    was_training = model.training
+    model.eval()
+    E, R, n = 0.0, 0.0, 0
+    for i in range(0, len(samples), batch_size):
+        ids, attn, mask, plens = (x.to(device) for x in collate(samples[i: i + batch_size], pad_id))
+        logits = model(input_ids=ids, attention_mask=attn).logits[:, :-1, :wm.vocab_size]
+        comp = completion_mask(mask, plens)
+        seeds = wm.keys.seeds_for_sequences(ids, plens)[:, 1:][comp]
+        flat, targets = logits[comp], ids[:, 1:][comp]
+        for s in range(0, flat.shape[0], chunk):
+            e, r = _expected_and_realized(flat[s: s + chunk], seeds[s: s + chunk], targets[s: s + chunk], wm)
+            E, R = E + float(e.sum()), R + float(r.sum())
+        n += flat.shape[0]
+    model.train(was_training)
+    return {"expected_z": E / max(n, 1), "realized_z": R / max(n, 1)}
+
+
 def train_student(student, tok, samples, wm: Watermark, lam: float, tcfg: dict, device, log_path=None):
     student.train()
     if tcfg.get("gradient_checkpointing"):
@@ -97,7 +132,7 @@ def train_student(student, tok, samples, wm: Watermark, lam: float, tcfg: dict, 
             ce = F.cross_entropy(flat_logits.float(), targets)
 
             # Stat loss only on completion tokens (prompt tokens were not watermarked).
-            comp_mask = tgt_mask & (torch.arange(1, ids.shape[1], device=device)[None, :] >= plens[:, None])
+            comp_mask = completion_mask(mask, plens)
             seeds = wm.keys.seeds_for_sequences(ids, plens)[:, 1:][comp_mask]
             seq_idx = torch.arange(ids.shape[0], device=device)[:, None].expand_as(comp_mask)[comp_mask]
             want_log = (step % tcfg.get("log_every", 10) == 0) and micro % accum == 0

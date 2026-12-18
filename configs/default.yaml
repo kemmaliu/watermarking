@@ -50,3 +50,4 @@ eval:
   alpha: 0.01                # detection threshold on p-values
   teacher_ppl: true
   ppl_batch_size: 16
+  diag_samples: 200          # teacher texts (train and held-out) for the expected-score diagnostic

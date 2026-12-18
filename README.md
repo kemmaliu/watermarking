@@ -61,7 +61,9 @@ Any config value can be overridden on the command line. Quote brackets in zsh:
    there (internet), then submits teacher → student array (20 tasks = 2 watermarks × 10 λ) →
    aggregate, chained with dependencies. Compute jobs run with `HF_HUB_OFFLINE=1`.
 
-Re-submitting is safe: finished λ's are skipped. Rerun a single one with
+Re-submitting is safe: finished λ's are skipped. Each run dir records `config.yaml`, and stages
+refuse to reuse cached outputs made with different watermark / model / prompt / generation settings
+(use a new `exp_name` instead). Each student dir also gets its full `config.yaml`. Rerun a single one with
 `sbatch --array=7 slurm/student.sbatch configs/cluster.yaml`. List the index → (wm, λ) mapping with
 `python -m wmdistill jobs --config configs/cluster.yaml`.
 
@@ -70,6 +72,10 @@ Re-submitting is safe: finished λ's are skipped. Rerun a single one with
 - `detect_rate`: fraction of student samples with p < `eval.alpha`.
 - `median_pvalue`, `mean_z_per_token`: watermark strength (0 = no signal).
 - `teacher_ppl`: perplexity of student samples under the teacher (quality).
+- `train_expected_z` / `heldout_expected_z`: the student's expected per-token z, Σ_w p(w) z_t(w),
+  teacher-forced on its own training texts vs held-out teacher texts (`eval.diag_samples` each).
+  A gap between them means the student memorized the training sequences instead of learning the
+  key's preferences. `heldout_teacher_z` is the realized z of the held-out teacher text (the ceiling).
 - `rep3_rate`: 3-gram repetition. Watch it at high λ, since gaming the statistic can degrade text.
 
 Repeated (context, token) pairs are scored once (standard for context-hashed keys).

@@ -110,3 +110,47 @@ def test_keys_bit_identical_on_mps(cls):
     assert torch.equal(wm.sample(logits, seeds), wm.sample(logits.to(m), seeds.to(m)).cpu())
     assert torch.allclose(wm.score_vectors(seeds), wm.score_vectors(seeds.to(m)).cpu())
     assert torch.allclose(wm.token_scores(seeds, toks), wm.token_scores(seeds.to(m), toks.to(m)).cpu())
+
+
+class _KeyAwareLM(torch.nn.Module):
+    """Fake LM whose next-token logits are scale * z_t(w) under the key (scale 0 = uniform)."""
+
+    def __init__(self, wm, scale):
+        super().__init__()
+        self.wm, self.scale, self.dummy = wm, scale, torch.nn.Parameter(torch.zeros(()))
+
+    def forward(self, input_ids, attention_mask=None):
+        from types import SimpleNamespace
+
+        # seed for the token after position j = seeds_for_sequences of ids extended by one slot
+        ext = torch.nn.functional.pad(input_ids, (0, 1))
+        seeds = self.wm.keys.seeds_for_sequences(ext, torch.zeros(len(ext), dtype=torch.long))[:, 1:]
+        return SimpleNamespace(logits=self.scale * self.wm.standardized_score_vectors(seeds))
+
+
+@pytest.mark.parametrize("cls", WMS)
+def test_expected_score_separates_key_aware_from_uniform(cls):
+    from wmdistill.train import expected_score
+
+    wm = make(cls)
+    g = torch.Generator().manual_seed(0)
+    samples = [{"prompt": torch.randint(0, V, (5,), generator=g).tolist(),
+                "completion": torch.randint(0, V, (40,), generator=g).tolist()} for _ in range(16)]
+    uniform = expected_score(_KeyAwareLM(wm, 0.0), samples, wm, pad_id=0, batch_size=4, device="cpu")
+    oracle = expected_score(_KeyAwareLM(wm, 10.0), samples, wm, pad_id=0, batch_size=4, device="cpu")
+    assert abs(uniform["expected_z"]) < 0.1
+    assert oracle["expected_z"] > 1.0
+    assert abs(uniform["realized_z"]) < 0.3  # random text carries no watermark
+    assert uniform["realized_z"] == oracle["realized_z"]
+
+
+def test_check_run_config_rejects_changed_data_settings(tmp_path):
+    from wmdistill.common import check_run_config, load_config
+
+    cfg = load_config("configs/default.yaml", [f"output_dir={tmp_path}", "exp_name=x"])
+    check_run_config(cfg)  # fresh dir: records config.yaml
+    assert (tmp_path / "x" / "config.yaml").exists()
+    check_run_config(dict(cfg, train={**cfg["train"], "lr": 1.0}))  # training knobs may differ
+    check_run_config(dict(cfg, generation={**cfg["generation"], "batch_size": 1}))
+    with pytest.raises(RuntimeError, match="watermark"):
+        check_run_config(dict(cfg, watermark={**cfg["watermark"], "context_width": 4}))

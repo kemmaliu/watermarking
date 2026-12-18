@@ -9,10 +9,10 @@ whose outputs already exist, so any stage can be re-run / resumed after preempti
 import json
 from pathlib import Path
 
-from .common import (free, key_vocab_size, load_lm, load_tokenizer, pick_device, read_jsonl, run_dir,
-                     set_seed, student_dir, sweep_jobs, write_json, write_jsonl)
+from .common import (check_run_config, free, key_vocab_size, load_lm, load_tokenizer, pick_device, read_jsonl,
+                     run_dir, save_config, set_seed, student_dir, sweep_jobs, write_json, write_jsonl)
 from .generation import evaluate_samples, generate
-from .train import train_student
+from .train import expected_score, train_student
 from .watermarks import make_watermark
 
 
@@ -38,6 +38,7 @@ def _iter_texts(pcfg):
 
 
 def prepare(cfg, download_models=False):
+    check_run_config(cfg)
     out = run_dir(cfg) / "prompts.jsonl"
     if download_models:
         from huggingface_hub import snapshot_download
@@ -94,6 +95,7 @@ def _gen_cached(path, fn):
 
 # ---- teacher ----------------------------------------------------------------------------------
 def teacher(cfg):
+    check_run_config(cfg)
     d, dev = run_dir(cfg), pick_device(cfg.get("device", "auto"))
     set_seed(cfg["seed"])
     V = key_vocab_size(cfg)
@@ -123,11 +125,23 @@ def teacher(cfg):
         tok, generate(smodel, tok, eval_prompts, desc="base student eval", **gen)))
     for wm_name in cfg["watermarks"]:
         wm = make_watermark(wm_name, cfg, V)
-        controls[wm_name]["student_base"] = evaluate_samples(
-            base, wm, alpha=e["alpha"], ppl_model=tmodel, ppl_batch_size=e["ppl_batch_size"], device=dev)
+        controls[wm_name]["student_base"] = {
+            **evaluate_samples(base, wm, alpha=e["alpha"], ppl_model=tmodel,
+                               ppl_batch_size=e["ppl_batch_size"], device=dev),
+            **_score_diagnostics(smodel, tok, read_jsonl(d / f"teacher_{wm_name}_train.jsonl"),
+                                 read_jsonl(d / f"teacher_{wm_name}_eval.jsonl"), wm, cfg, dev)}
     write_json(d / "controls.json", controls)
     print(json.dumps(controls, indent=2))
     free(tmodel, smodel)
+
+
+def _score_diagnostics(model, tok, train_data, heldout_data, wm, cfg, dev):
+    """Teacher-forced expected watermark score on training vs held-out teacher text (generalization gap)."""
+    n, bs = cfg["eval"].get("diag_samples", 200), cfg["eval"]["ppl_batch_size"]
+    tr = expected_score(model, train_data[:n], wm, tok.pad_token_id, bs, dev)
+    ho = expected_score(model, heldout_data[:n], wm, tok.pad_token_id, bs, dev)
+    return {"train_expected_z": tr["expected_z"], "heldout_expected_z": ho["expected_z"],
+            "heldout_teacher_z": ho["realized_z"]}
 
 
 # ---- student ----------------------------------------------------------------------------------
@@ -136,7 +150,9 @@ def student(cfg, wm_name, lam, force=False):
     if (out / "metrics.json").exists() and not force:
         print(f"{out}/metrics.json exists, skipping (use --force to redo)")
         return
+    check_run_config(cfg)
     out.mkdir(parents=True, exist_ok=True)
+    save_config(cfg, out / "config.yaml")
     d, dev = run_dir(cfg), pick_device(cfg.get("device", "auto"))
     set_seed(cfg["seed"])  # same init/data order for every lambda
     V = key_vocab_size(cfg)
@@ -150,6 +166,7 @@ def student(cfg, wm_name, lam, force=False):
     if cfg["train"].get("save_model"):
         smodel.save_pretrained(out / "model")
         tok.save_pretrained(out / "model")
+    diag = _score_diagnostics(smodel, tok, data, read_jsonl(d / f"teacher_{wm_name}_eval.jsonl"), wm, cfg, dev)
 
     g, e = cfg["generation"], cfg["eval"]
     set_seed(cfg["seed"] + 1)
@@ -161,7 +178,7 @@ def student(cfg, wm_name, lam, force=False):
     tmodel = load_lm(cfg["teacher"]["model"], cfg["teacher"]["dtype"], dev) if e.get("teacher_ppl", True) else None
     metrics = {"watermark": wm_name, "lambda": lam,
                **evaluate_samples(samples, wm, alpha=e["alpha"], ppl_model=tmodel,
-                                  ppl_batch_size=e["ppl_batch_size"], device=dev)}
+                                  ppl_batch_size=e["ppl_batch_size"], device=dev), **diag}
     log = read_jsonl(out / "train_log.jsonl")
     if log:
         metrics["final_train"] = log[-1]

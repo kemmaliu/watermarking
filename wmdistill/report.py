@@ -4,6 +4,7 @@ import json
 from .common import read_jsonl, run_dir, student_dir, sweep_jobs
 
 METRICS = [("detect_rate", "detection rate (p < alpha)"), ("mean_z_per_token", "mean z per token"),
+           ("heldout_expected_z", "held-out expected z (teacher-forced)"),
            ("teacher_ppl", "teacher perplexity"), ("rep3_rate", "3-gram repetition rate")]
 STUDENT_COLOR, INK, MUTED, GRID = "#2a78d6", "#1a1a19", "#6b6a64", "#e4e3dd"
 
