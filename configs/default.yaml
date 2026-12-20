@@ -13,6 +13,7 @@ watermark:
   key: 15485863              # secret key; known to the trainer in Part 1
   seed_scheme: context       # context: seed = H(key, previous h tokens) | position: seed = H(key, t)
   context_width: 2           # h
+  skip_repeated_context: true  # teacher samples plainly at a context already used in the text (no loops)
 
 prompts:
   source: hf                 # hf | file (txt one-per-line or jsonl)

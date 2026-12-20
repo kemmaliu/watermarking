@@ -70,7 +70,7 @@ def test_null_pvalues_uniform_and_watermark_detected(cls):
     for _ in range(2000):
         prompt = [int(x) for x in rng.integers(0, V, 3)]
         null_p.append(detect(wm, prompt, rng.integers(0, V, 40).tolist())["pvalue"])
-    logits = torch.randn(V) * 0.5  # high entropy -> strong signal
+    logits = torch.randn(V, generator=torch.Generator().manual_seed(0)) * 0.5  # high entropy -> strong signal
     for _ in range(20):
         prompt, comp = [int(x) for x in rng.integers(0, V, 3)], []
         ids = torch.tensor([prompt])
@@ -193,3 +193,19 @@ def test_expected_score_dedup_removes_in_context_copying():
     ded = expected_score(Copier(), samples, wm, 0, 1, "cpu", dedup=True)
     assert raw["expected_z"] > ded["expected_z"] + 0.2
     assert abs(ded["expected_z"]) < 0.3
+
+
+@pytest.mark.parametrize("skip", [False, True])
+def test_watermark_processor_skip_repeated_context(skip):
+    """At a context already used in the completion, skip_repeated falls back to plain sampling."""
+    from wmdistill.generation import WatermarkProcessor
+
+    wm, B = make(GumbelWatermark), 400
+    proc = WatermarkProcessor(wm, temperature=1.0, skip_repeated=skip)
+    scores = torch.zeros(B, V)  # uniform: plain sampling rarely hits the watermark's token
+    first = proc(torch.tensor([[7, 3, 4]] * B), scores.clone()).argmax(-1)
+    other = proc(torch.tensor([[7, 3, 4, 9]] * B), scores.clone()).argmax(-1)  # new context: watermarked
+    again = proc(torch.tensor([[7, 3, 4, 9, 3, 4]] * B), scores.clone()).argmax(-1)  # context (3, 4) again
+    assert (first == first[0]).all() and (other == other[0]).all()
+    same = (again == first).float().mean().item()
+    assert same == 1.0 if not skip else same < 0.2

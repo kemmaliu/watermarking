@@ -104,6 +104,7 @@ def teacher(cfg):
     g, e = cfg["generation"], cfg["eval"]
     gen = dict(vocab_size=V, max_new_tokens=g["max_new_tokens"], batch_size=g["batch_size"],
                temperature=g.get("temperature", 1.0))
+    skip = cfg["watermark"].get("skip_repeated_context", False)
     eval_prompts = _eval_prompts(cfg)
 
     plain = _gen_cached(d / "teacher_plain_eval.jsonl", lambda: _add_text(
@@ -112,9 +113,11 @@ def teacher(cfg):
     for wm_name in cfg["watermarks"]:
         wm = make_watermark(wm_name, cfg, V)
         _gen_cached(d / f"teacher_{wm_name}_train.jsonl", lambda: _add_text(tok, generate(
-            tmodel, tok, _prompts(cfg, "train"), watermark=wm, desc=f"teacher {wm_name} train", **gen)))
+            tmodel, tok, _prompts(cfg, "train"), watermark=wm, skip_repeated=skip, desc=f"teacher {wm_name} train",
+            **gen)))
         wm_eval = _gen_cached(d / f"teacher_{wm_name}_eval.jsonl", lambda: _add_text(tok, generate(
-            tmodel, tok, eval_prompts, watermark=wm, desc=f"teacher {wm_name} eval", **gen)))
+            tmodel, tok, eval_prompts, watermark=wm, skip_repeated=skip, desc=f"teacher {wm_name} eval",
+            **gen)))
         ev = dict(alpha=e["alpha"], ppl_model=tmodel, ppl_batch_size=e["ppl_batch_size"], device=dev)
         controls[wm_name] = {"teacher_watermarked": evaluate_samples(wm_eval, wm, **ev),
                              "teacher_plain": evaluate_samples(plain, wm, **ev)}

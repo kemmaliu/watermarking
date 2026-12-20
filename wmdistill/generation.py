@@ -21,23 +21,40 @@ class VocabTrim(LogitsProcessor):
 
 
 class WatermarkProcessor(LogitsProcessor):
-    """Replaces the next-token distribution by a point mass on the watermark decoder's choice."""
+    """Replaces the next-token distribution by a point mass on the watermark decoder's choice.
 
-    def __init__(self, wm: Watermark, temperature: float):
-        self.wm, self.temperature, self.start = wm, temperature, None
+    skip_repeated: a seed already used earlier in this completion gets plain sampling instead.
+    Watermark decoding is deterministic given the seed, so with context-hashed seeds a repeated
+    context would repeat its token and the text falls into loops.
+    """
+
+    def __init__(self, wm: Watermark, temperature: float, skip_repeated: bool = False):
+        self.wm, self.temperature, self.skip_repeated = wm, temperature, skip_repeated
+        self.start, self.seen = None, None
 
     def __call__(self, input_ids, scores):
         if self.start is None:
             self.start = input_ids.shape[1]
+            self.seen = [set() for _ in range(input_ids.shape[0])]
+        logits = scores[:, : self.wm.vocab_size] / self.temperature
         seeds = self.wm.keys.seeds_at_step(input_ids, input_ids.shape[1] - self.start)
-        tok = self.wm.sample(scores[:, : self.wm.vocab_size] / self.temperature, seeds)
+        tok = self.wm.sample(logits, seeds)
+        if self.skip_repeated:
+            repeated = torch.tensor([s in seen for s, seen in zip(seeds.tolist(), self.seen)],
+                                    device=tok.device)
+            for s, seen in zip(seeds.tolist(), self.seen):
+                seen.add(s)
+            if repeated.any():
+                plain = torch.multinomial(torch.softmax(logits[repeated].float(), -1), 1).squeeze(-1)
+                tok = tok.clone()
+                tok[repeated] = plain
         out = torch.full_like(scores, -float("inf"))
         return out.scatter_(1, tok[:, None], 0.0)
 
 
 @torch.no_grad()
 def generate(model, tok, prompts, *, vocab_size, max_new_tokens, batch_size, temperature=1.0,
-             watermark=None, desc=""):
+             watermark=None, skip_repeated=False, desc=""):
     """prompts: list of token-id lists. Returns [{"prompt": ids, "completion": ids}].
 
     EOS is suppressed (min_new_tokens == max_new_tokens) so every completion has the same length
@@ -55,7 +72,7 @@ def generate(model, tok, prompts, *, vocab_size, max_new_tokens, batch_size, tem
             gen_cfg = GenerationConfig(do_sample=True, temperature=temperature, top_k=0, top_p=1.0)
         else:
             gen_cfg = GenerationConfig(do_sample=False)
-            procs.append(WatermarkProcessor(watermark, temperature))
+            procs.append(WatermarkProcessor(watermark, temperature, skip_repeated))
         gen_cfg.update(max_new_tokens=max_new_tokens, min_new_tokens=max_new_tokens,
                        pad_token_id=tok.pad_token_id, eos_token_id=tok.eos_token_id)
         res = model.generate(input_ids=ids, attention_mask=attn, generation_config=gen_cfg,
