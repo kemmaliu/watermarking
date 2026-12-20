@@ -75,8 +75,20 @@ def stat_loss(logits, seeds, targets, seq_idx, n_seq, wm: Watermark, mode="match
     return loss, {"student_z": float(E_seq.mean()), "teacher_z": float(R_seq.mean())}
 
 
+def first_seed_mask(seeds, mask):
+    """mask & (seed not seen at an earlier masked position of the same row)."""
+    keep = mask.clone()
+    for b in range(mask.shape[0]):
+        seen = set()
+        for j in mask[b].nonzero().flatten().tolist():
+            s = int(seeds[b, j])
+            keep[b, j] = s not in seen
+            seen.add(s)
+    return keep
+
+
 @torch.no_grad()
-def expected_score(model, samples, wm: Watermark, pad_id, batch_size, device, chunk=256):
+def expected_score(model, samples, wm: Watermark, pad_id, batch_size, device, chunk=256, dedup=True):
     """Teacher-forced diagnostic on watermarked text, averaged over completion tokens:
 
         expected_z = mean_t sum_w p_model(w | y_<t) z_t(w)   how much the model favors the key's tokens
@@ -84,7 +96,10 @@ def expected_score(model, samples, wm: Watermark, pad_id, batch_size, device, ch
 
     On training text, expected_z > 0 can come from memorizing those sequences. On held-out teacher
     text it measures whether the model learned the key's preferences in contexts it never saw.
-    No dedup of repeated (context, token) pairs, unlike detection.
+
+    dedup: with context-hashed seeds, a context repeated within a text repeats its seed, and any LM
+    can copy the token that followed it last time, which scores high without knowing the key.
+    So only the first occurrence of each seed in a text is scored.
     """
     was_training = model.training
     model.eval()
@@ -93,7 +108,10 @@ def expected_score(model, samples, wm: Watermark, pad_id, batch_size, device, ch
         ids, attn, mask, plens = (x.to(device) for x in collate(samples[i: i + batch_size], pad_id))
         logits = model(input_ids=ids, attention_mask=attn).logits[:, :-1, :wm.vocab_size]
         comp = completion_mask(mask, plens)
-        seeds = wm.keys.seeds_for_sequences(ids, plens)[:, 1:][comp]
+        all_seeds = wm.keys.seeds_for_sequences(ids, plens)[:, 1:]
+        if dedup and wm.keys.scheme == "context":
+            comp = first_seed_mask(all_seeds.cpu(), comp.cpu()).to(comp.device)
+        seeds = all_seeds[comp]
         flat, targets = logits[comp], ids[:, 1:][comp]
         for s in range(0, flat.shape[0], chunk):
             e, r = _expected_and_realized(flat[s: s + chunk], seeds[s: s + chunk], targets[s: s + chunk], wm)

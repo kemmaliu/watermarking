@@ -154,3 +154,42 @@ def test_check_run_config_rejects_changed_data_settings(tmp_path):
     check_run_config(dict(cfg, generation={**cfg["generation"], "batch_size": 1}))
     with pytest.raises(RuntimeError, match="watermark"):
         check_run_config(dict(cfg, watermark={**cfg["watermark"], "context_width": 4}))
+
+
+def test_expected_score_dedup_removes_in_context_copying():
+    """A model that copies what followed the same context earlier scores high only on repeats."""
+    from types import SimpleNamespace
+
+    from wmdistill.train import expected_score
+
+    wm = make(GumbelWatermark)
+
+    class Copier(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.dummy = torch.nn.Parameter(torch.zeros(()))
+
+        def forward(self, input_ids, attention_mask=None):
+            B, L = input_ids.shape
+            logits = torch.zeros(B, L, V)
+            for b in range(B):
+                for j in range(1, L - 1):
+                    ctx = input_ids[b, j - 1: j + 1].tolist()
+                    for k in range(1, j):  # earlier occurrence of the same 2-token context
+                        if input_ids[b, k - 1: k + 1].tolist() == ctx:
+                            logits[b, j, input_ids[b, k + 1]] = 20.0
+            return SimpleNamespace(logits=logits)
+
+    # Watermarked completion that loops: its repeated contexts reuse their high-score tokens.
+    g = torch.Generator().manual_seed(0)
+    prompt = torch.randint(0, V, (5,), generator=g).tolist()
+    ids = torch.tensor([prompt])
+    for t in range(60):
+        seed = wm.keys.seeds_at_step(ids, t)
+        nxt = wm.sample(torch.zeros(1, V), seed) if t % 12 < 6 else ids[:, -6 + 0:][:, :1].flatten()
+        ids = torch.cat([ids, nxt.view(1, 1)], 1)
+    samples = [{"prompt": prompt, "completion": ids[0, 5:].tolist()}]
+    raw = expected_score(Copier(), samples, wm, 0, 1, "cpu", dedup=False)
+    ded = expected_score(Copier(), samples, wm, 0, 1, "cpu", dedup=True)
+    assert raw["expected_z"] > ded["expected_z"] + 0.2
+    assert abs(ded["expected_z"]) < 0.3
