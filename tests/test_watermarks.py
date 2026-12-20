@@ -209,3 +209,57 @@ def test_watermark_processor_skip_repeated_context(skip):
     assert (first == first[0]).all() and (other == other[0]).all()
     same = (again == first).float().mean().item()
     assert same == 1.0 if not skip else same < 0.2
+
+
+def test_soft_loss_zero_when_student_matches_teacher_at_beta0():
+    from wmdistill.train import soft_loss
+
+    wm, n = make(GumbelWatermark), 32
+    logits = torch.randn(n, V, generator=torch.Generator().manual_seed(0))
+    loss, _ = soft_loss(logits.clone(), logits, torch.arange(n), wm, beta=0.0, chunk=8)
+    assert abs(float(loss)) < 1e-5
+
+
+@pytest.mark.parametrize("cls", WMS)
+def test_tilted_target_raises_expected_score_with_beta(cls):
+    from wmdistill.train import soft_loss
+
+    wm, n = make(cls), 64
+    t = torch.randn(n, V, generator=torch.Generator().manual_seed(0))
+    tz = [soft_loss(t.clone(), t, torch.arange(n), wm, beta=b)[1]["target_z"] for b in (0.0, 0.5, 1.0, 2.0)]
+    assert abs(tz[0]) < 0.3 and all(a < b for a, b in zip(tz, tz[1:]))
+
+
+@pytest.mark.parametrize("cls", WMS)
+def test_soft_loss_gradient_pushes_toward_high_score_tokens(cls):
+    from wmdistill.train import soft_loss
+
+    wm, n = make(cls), 64
+    s_logits = torch.zeros(n, V, requires_grad=True)
+    loss, _ = soft_loss(s_logits, torch.zeros(n, V), torch.arange(n), wm, beta=1.0, chunk=16)
+    loss.backward()
+    z = wm.standardized_score_vectors(torch.arange(n))
+    # uniform student: -grad = q_beta - 1/V, monotone in z (exponentially, so rank- not linearly-correlated)
+    assert torch.equal((-s_logits.grad).argsort(-1), z.argsort(-1))
+
+
+def test_tilt_beats_mixing_toward_best_token_at_equal_kl():
+    """Exponential tilting maximizes E_q[z] at fixed KL(q || p); check against p mixed with argmax z."""
+    from wmdistill.train import tilted_log_target
+
+    wm = make(GumbelWatermark)
+    g = torch.Generator().manual_seed(1)
+    for seed in range(5):
+        t_logits = torch.randn(1, V, generator=g)
+        p = torch.softmax(t_logits, -1)[0]
+        log_q, z = tilted_log_target(t_logits, torch.tensor([seed]), wm, beta=0.7)
+        q, z = log_q.exp()[0], z[0]
+        kl_q = float((q * (log_q[0] - p.log())).sum())
+        best = torch.nn.functional.one_hot(z.argmax(), V).float()
+        lo, hi = 0.0, 1.0
+        for _ in range(60):  # bisect the mixture weight that matches the tilt's KL
+            eps = (lo + hi) / 2
+            m = (1 - eps) * p + eps * best
+            lo, hi = (eps, hi) if float((m * (m.log() - p.log())).sum()) < kl_q else (lo, eps)
+        m = (1 - lo) * p + lo * best
+        assert float((q * z).sum()) >= float((m * z).sum()) - 1e-4

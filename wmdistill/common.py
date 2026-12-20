@@ -78,13 +78,20 @@ def check_run_config(cfg):
                            f"Use a new exp_name, or delete the run dir to redo it.")
 
 
+def sweep_axis(cfg):
+    """(metrics column, dir prefix, values) of the swept knob: lambda for train.objective=stat, beta for soft."""
+    if cfg["train"].get("objective", "stat") == "soft":
+        return "beta", "beta", cfg["betas"]
+    return "lambda", "lam", cfg["lambdas"]
+
+
 def sweep_jobs(cfg) -> list:
-    """Cartesian product (watermark, lambda); a SLURM array index selects one entry."""
-    return [(wm, float(lam)) for wm in cfg["watermarks"] for lam in cfg["lambdas"]]
+    """Cartesian product (watermark, swept value); a SLURM array index selects one entry."""
+    return [(wm, float(v)) for wm in cfg["watermarks"] for v in sweep_axis(cfg)[2]]
 
 
-def student_dir(cfg, wm: str, lam: float) -> Path:
-    return run_dir(cfg) / "students" / wm / f"lam_{lam:.2f}"
+def student_dir(cfg, wm: str, value: float) -> Path:
+    return run_dir(cfg) / "students" / wm / f"{sweep_axis(cfg)[1]}_{value:.2f}"
 
 
 # ---- runtime --------------------------------------------------------------------------------

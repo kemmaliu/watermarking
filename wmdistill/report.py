@@ -1,10 +1,11 @@
-"""Collect per-job metrics into results.csv and plot metrics vs lambda (one row per watermark)."""
+"""Collect per-job metrics into results.csv and plot metrics vs the swept knob (one row per watermark)."""
 import json
 
-from .common import read_jsonl, run_dir, student_dir, sweep_jobs
+from .common import read_jsonl, run_dir, student_dir, sweep_axis, sweep_jobs
 
 METRICS = [("detect_rate", "detection rate (p < alpha)"), ("mean_z_per_token", "mean z per token"),
            ("heldout_expected_z", "held-out expected z (teacher-forced)"),
+           ("heldout_kl_to_teacher", "held-out KL(student || teacher)"),
            ("teacher_ppl", "teacher perplexity"), ("rep3_rate", "3-gram repetition rate")]
 STUDENT_COLOR, INK, MUTED, GRID = "#2a78d6", "#1a1a19", "#6b6a64", "#e4e3dd"
 
@@ -12,7 +13,7 @@ STUDENT_COLOR, INK, MUTED, GRID = "#2a78d6", "#1a1a19", "#6b6a64", "#e4e3dd"
 def write_report(cfg):
     import pandas as pd
 
-    d = run_dir(cfg)
+    d, col = run_dir(cfg), sweep_axis(cfg)[0]
     rows, missing = [], []
     for wm, lam in sweep_jobs(cfg):
         p = student_dir(cfg, wm, lam) / "metrics.json"
@@ -25,17 +26,17 @@ def write_report(cfg):
     controls = json.loads((d / "controls.json").read_text()) if (d / "controls.json").exists() else {}
     for wm, c in controls.items():
         for name, m in c.items():
-            rows.append({"watermark": wm, "lambda": None, "control": name, **m})
+            rows.append({"watermark": wm, col: None, "control": name, **m})
     df = pd.DataFrame(rows)
     df.to_csv(d / "results.csv", index=False)
     print(df.to_string(index=False))
     if missing:
         print(f"\nmissing {len(missing)} jobs: {missing}")
     if not df.empty:
-        _plot(cfg, df, controls, d / "lambda_sweep.png")
+        _plot(cfg, df, controls, col, d / f"{col}_sweep.png")
 
 
-def _plot(cfg, df, controls, path):
+def _plot(cfg, df, controls, col, path):
     import matplotlib
 
     matplotlib.use("Agg")
@@ -46,7 +47,7 @@ def _plot(cfg, df, controls, path):
     fig, axes = plt.subplots(len(wms), len(metrics), figsize=(3.6 * len(metrics), 2.9 * len(wms)),
                              squeeze=False)
     for r, wm in enumerate(wms):
-        sub = df[(df["watermark"] == wm) & df["lambda"].notna()].sort_values("lambda")
+        sub = df[(df["watermark"] == wm) & df[col].notna()].sort_values(col)
         for c, (key, title) in enumerate(metrics):
             ax = axes[r, c]
             for spine in ("top", "right"):
@@ -57,7 +58,7 @@ def _plot(cfg, df, controls, path):
             ax.tick_params(colors=MUTED, labelsize=8)
             ax.set_axisbelow(True)
             if not sub.empty:
-                ax.plot(sub["lambda"], sub[key], color=STUDENT_COLOR, linewidth=2, marker="o",
+                ax.plot(sub[col], sub[key], color=STUDENT_COLOR, linewidth=2, marker="o",
                         markersize=5, markeredgecolor="white", markeredgewidth=1.5, label="trained student")
             for ctrl, style, label in (("teacher_watermarked", "--", "teacher (wm)"),
                                        ("student_base", ":", "base student")):
@@ -65,7 +66,7 @@ def _plot(cfg, df, controls, path):
                 if v is not None:
                     ax.axhline(v, color=MUTED, linestyle=style, linewidth=1.2, label=label)
             ax.set_title(f"{wm}: {title}", fontsize=9, color=INK, loc="left")
-            ax.set_xlabel("λ", fontsize=8, color=MUTED)
+            ax.set_xlabel({"lambda": "λ", "beta": "β"}[col], fontsize=8, color=MUTED)
     axes[0, 0].legend(fontsize=7, frameon=False, labelcolor=INK)
     fig.tight_layout()
     fig.savefig(path, dpi=150)

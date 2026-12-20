@@ -10,6 +10,14 @@ and compare it with the realized per-token score of the teacher's tokens R_seq =
 
     mode "match": L_stat = mean_seq (E_seq - R_seq)^2      (match T(Y)/n of the teacher text)
     mode "max":   L_stat = -mean_seq E_seq                 (push the statistic up)
+
+Objective "soft" (train.objective=soft) replaces this with Hinton-style hard + soft labels:
+
+    L = alpha * CE  +  (1 - alpha) * mean_t KL(q_beta,t || p_student,t),   q_beta ∝ p_teacher * exp(beta z_t)
+
+The watermarked teacher's own soft label is one-hot (decoding is deterministic given the key), and
+the plain teacher's carries no watermark; q_beta interpolates (beta = 0: plain distillation).
+The train log's "stat" field holds the KL term in this mode.
 """
 import json
 import math
@@ -75,6 +83,34 @@ def stat_loss(logits, seeds, targets, seq_idx, n_seq, wm: Watermark, mode="match
     return loss, {"student_z": float(E_seq.mean()), "teacher_z": float(R_seq.mean())}
 
 
+def tilted_log_target(t_logits, seeds, wm: Watermark, beta):
+    """log q_beta with q_beta(w) ∝ p_teacher(w) exp(beta z_t(w)): the teacher's soft labels tilted toward
+    the key. Among distributions within a given KL of p_teacher it has the highest expected z."""
+    z = wm.standardized_score_vectors(seeds)
+    return torch.log_softmax(torch.log_softmax(t_logits.float(), -1) + beta * z, -1), z
+
+
+def _tilted_kl(s_logits, t_logits, seeds, wm: Watermark, beta):
+    log_q, z = tilted_log_target(t_logits, seeds, wm, beta)
+    log_p = torch.log_softmax(s_logits.float(), -1)
+    q = log_q.exp()
+    kl = (q * (log_q - log_p)).sum(-1)
+    return kl, (q * z).sum(-1), (log_p.exp() * z).sum(-1)
+
+
+def soft_loss(s_logits, t_logits, seeds, wm: Watermark, beta, chunk=256):
+    """mean_t KL(q_beta,t || p_student,t) over flattened completion positions (checkpointed chunks)."""
+    KL, TZ, SZ = [], [], []
+    for s in range(0, s_logits.shape[0], chunk):
+        kl, tz, sz = checkpoint(_tilted_kl, s_logits[s: s + chunk], t_logits[s: s + chunk],
+                                seeds[s: s + chunk], wm, beta, use_reentrant=False)
+        KL.append(kl)
+        TZ.append(tz.detach())
+        SZ.append(sz.detach())
+    KL, TZ, SZ = torch.cat(KL), torch.cat(TZ), torch.cat(SZ)
+    return KL.mean(), {"target_z": float(TZ.mean()), "student_z": float(SZ.mean())}
+
+
 def first_seed_mask(seeds, mask):
     """mask & (seed not seen at an earlier masked position of the same row)."""
     keep = mask.clone()
@@ -88,11 +124,13 @@ def first_seed_mask(seeds, mask):
 
 
 @torch.no_grad()
-def expected_score(model, samples, wm: Watermark, pad_id, batch_size, device, chunk=256, dedup=True):
+def expected_score(model, samples, wm: Watermark, pad_id, batch_size, device, chunk=256, dedup=True,
+                   ref_model=None):
     """Teacher-forced diagnostic on watermarked text, averaged over completion tokens:
 
         expected_z = mean_t sum_w p_model(w | y_<t) z_t(w)   how much the model favors the key's tokens
         realized_z = mean_t z_t(Y_t)                         score of the text itself
+        kl_to_ref  = mean_t KL(p_model || p_ref)             distortion vs ref_model (if given)
 
     On training text, expected_z > 0 can come from memorizing those sequences. On held-out teacher
     text it measures whether the model learned the key's preferences in contexts it never saw.
@@ -103,7 +141,7 @@ def expected_score(model, samples, wm: Watermark, pad_id, batch_size, device, ch
     """
     was_training = model.training
     model.eval()
-    E, R, n = 0.0, 0.0, 0
+    E, R, K, n = 0.0, 0.0, 0.0, 0
     for i in range(0, len(samples), batch_size):
         ids, attn, mask, plens = (x.to(device) for x in collate(samples[i: i + batch_size], pad_id))
         logits = model(input_ids=ids, attention_mask=attn).logits[:, :-1, :wm.vocab_size]
@@ -113,15 +151,31 @@ def expected_score(model, samples, wm: Watermark, pad_id, batch_size, device, ch
             comp = first_seed_mask(all_seeds.cpu(), comp.cpu()).to(comp.device)
         seeds = all_seeds[comp]
         flat, targets = logits[comp], ids[:, 1:][comp]
+        if ref_model is not None:
+            ref = ref_model(input_ids=ids, attention_mask=attn).logits[:, :-1, :wm.vocab_size][comp]
         for s in range(0, flat.shape[0], chunk):
             e, r = _expected_and_realized(flat[s: s + chunk], seeds[s: s + chunk], targets[s: s + chunk], wm)
             E, R = E + float(e.sum()), R + float(r.sum())
+            if ref_model is not None:
+                log_p = torch.log_softmax(flat[s: s + chunk].float(), -1)
+                log_r = torch.log_softmax(ref[s: s + chunk].float(), -1)
+                K += float((log_p.exp() * (log_p - log_r)).sum())
         n += flat.shape[0]
     model.train(was_training)
-    return {"expected_z": E / max(n, 1), "realized_z": R / max(n, 1)}
+    out = {"expected_z": E / max(n, 1), "realized_z": R / max(n, 1)}
+    if ref_model is not None:
+        out["kl_to_ref"] = K / max(n, 1)
+    return out
 
 
-def train_student(student, tok, samples, wm: Watermark, lam: float, tcfg: dict, device, log_path=None):
+def train_student(student, tok, samples, wm: Watermark, lam: float, tcfg: dict, device, log_path=None,
+                  beta=None, teacher=None, temperature=1.0):
+    """objective "stat": (1 - lam) CE + lam L_stat.
+    objective "soft": alpha CE + (1 - alpha) KL(q_beta || p_student), q_beta from `teacher` (see soft_loss)."""
+    soft = tcfg.get("objective", "stat") == "soft"
+    if soft and (teacher is None or beta is None):
+        raise ValueError("objective=soft needs the teacher model and beta")
+    alpha = float(tcfg.get("alpha", 0.0))
     student.train()
     if tcfg.get("gradient_checkpointing"):
         student.gradient_checkpointing_enable()
@@ -154,7 +208,13 @@ def train_student(student, tok, samples, wm: Watermark, lam: float, tcfg: dict, 
             seeds = wm.keys.seeds_for_sequences(ids, plens)[:, 1:][comp_mask]
             seq_idx = torch.arange(ids.shape[0], device=device)[:, None].expand_as(comp_mask)[comp_mask]
             want_log = (step % tcfg.get("log_every", 10) == 0) and micro % accum == 0
-            if lam > 0:
+            if soft:
+                with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16, enabled=amp):
+                    t_logits = teacher(input_ids=ids, attention_mask=attn).logits[:, :-1, :V]
+                ls, info = soft_loss(logits[comp_mask] / temperature, t_logits[comp_mask] / temperature, seeds,
+                                     wm, beta, tcfg.get("stat_chunk", 256))
+                del t_logits
+            elif lam > 0:
                 ls, info = stat_loss(logits[comp_mask], seeds, ids[:, 1:][comp_mask], seq_idx, ids.shape[0],
                                      wm, tcfg.get("stat_loss", "match"), tcfg.get("stat_chunk", 256))
             elif want_log:
@@ -164,7 +224,10 @@ def train_student(student, tok, samples, wm: Watermark, lam: float, tcfg: dict, 
                                          tcfg.get("stat_chunk", 256))
             else:
                 ls, info = torch.zeros((), device=device), {}
-            loss = (1 - lam) * ce + lam * ls if lam > 0 else ce
+            if soft:
+                loss = alpha * ce + (1 - alpha) * ls
+            else:
+                loss = (1 - lam) * ce + lam * ls if lam > 0 else ce
             (loss / accum).backward()
             micro += 1
             if want_log:

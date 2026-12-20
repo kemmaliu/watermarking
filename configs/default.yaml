@@ -9,6 +9,7 @@ student: {model: HuggingFaceTB/SmolLM2-135M, dtype: float32, train_dtype: float3
 
 watermarks: [gumbel, inverse]
 lambdas: [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]  # 0.0 = plain-distillation baseline
+betas: [0.0, 0.25, 0.5, 0.75, 1.0]  # swept instead of lambdas when train.objective=soft; 0.0 = plain soft-label KD
 watermark:
   key: 15485863              # secret key; known to the trainer in Part 1
   seed_scheme: context       # context: seed = H(key, previous h tokens) | position: seed = H(key, t)
@@ -39,6 +40,8 @@ train:
   max_grad_norm: 1.0
   amp: bf16                  # CUDA only
   gradient_checkpointing: false
+  objective: stat            # stat: (1-λ) CE + λ L_stat, sweeps `lambdas` | soft: α CE + (1-α) KL(q_β || student), sweeps `betas`
+  alpha: 0.0                 # soft: weight of the hard-label CE term
   stat_loss: match           # match: (E_student[T]/n - T_teacher(Y)/n)^2 | max: -E_student[T]/n
   stat_chunk: 256            # rows of [n, V] score matrix materialized at once
   train_on_prompt: false

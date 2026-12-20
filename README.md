@@ -28,6 +28,18 @@ so data made on one machine verifies on another.
 
 Switch with `train.stat_loss=max`. Implementation: `wmdistill/train.py`.
 
+### Soft-label objective (`train.objective=soft`)
+
+Hinton-style distillation with hard and soft labels:
+
+    L = α · CE  +  (1 − α) · mean_t KL(q_β,t ‖ p_student,t),     q_β(w) ∝ p_teacher(w) · exp(β z_t(w))
+
+The watermarked teacher's own soft label is one-hot (its decoding is deterministic given the key) and
+the plain teacher's soft labels carry no watermark; q_β interpolates. β = 0 is ordinary soft-label
+distillation from the plain teacher. Among distributions at a given KL from p_teacher, q_β has the
+highest expected z. The sweep runs over `betas` instead of `lambdas` (dirs `beta_<β>`, plot
+`beta_sweep.png`); the teacher model is loaded during student training.
+
 ## Running
 
 ```bash
@@ -76,6 +88,8 @@ refuse to reuse cached outputs made with different watermark / model / prompt / 
   teacher-forced on its own training texts vs held-out teacher texts (`eval.diag_samples` each).
   A gap between them means the student memorized the training sequences instead of learning the
   key's preferences. `heldout_teacher_z` is the realized z of the held-out teacher text (the ceiling).
+- `heldout_kl_to_teacher`: mean KL(p_student ‖ p_teacher) on held-out teacher contexts — how far
+  the student's distribution moved from the plain teacher (x-axis of the strength/distortion trade-off).
 - `rep3_rate`: 3-gram repetition. Watch it at high λ, since gaming the statistic can degrade text.
 
 Repeated (context, token) pairs are scored once (standard for context-hashed keys).
