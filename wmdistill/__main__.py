@@ -13,7 +13,7 @@ from .common import load_config, sweep_jobs
 
 def main():
     ap = argparse.ArgumentParser(prog="wmdistill")
-    ap.add_argument("stage", choices=["prepare", "teacher", "student", "aggregate", "all", "jobs"])
+    ap.add_argument("stage", choices=["prepare", "teacher", "student", "aggregate", "all", "jobs", "rescore"])
     ap.add_argument("--config", required=True)
     ap.add_argument("--download-models", action="store_true", help="prepare: also fetch HF weights")
     ap.add_argument("--job-index", type=int, help="student: index into the (watermark, swept value) grid")
@@ -27,6 +27,11 @@ def main():
     if a.stage == "jobs":  # used by slurm/submit_sweep.sh to size the array
         for i, (wm, lam) in enumerate(sweep_jobs(cfg)):
             print(i, wm, lam)
+        return
+    if a.stage == "rescore":  # alternative detection rules on saved samples; CPU only
+        from .rescore import rescore
+
+        rescore(cfg)
         return
     if a.stage in ("prepare", "all"):
         stages.prepare(cfg, download_models=a.download_models)

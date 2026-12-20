@@ -50,6 +50,8 @@ def _data_settings(cfg) -> dict:
     out = {k: copy.deepcopy(cfg.get(k)) for k in DATA_KEYS}
     if isinstance(out["generation"], dict):
         out["generation"].pop("batch_size", None)  # throughput only
+    if isinstance(out["watermark"], dict):
+        out["watermark"].setdefault("skip_repeated_context", False)  # runs from before the option existed
     return out
 
 

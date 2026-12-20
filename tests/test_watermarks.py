@@ -263,3 +263,49 @@ def test_tilt_beats_mixing_toward_best_token_at_equal_kl():
             lo, hi = (eps, hi) if float((m * (m.log() - p.log())).sum()) < kl_q else (lo, eps)
         m = (1 - lo) * p + lo * best
         assert float((q * z).sum()) >= float((m * z).sum()) - 1e-4
+
+
+def _random_samples(n, length, seed=0):
+    rng = np.random.default_rng(seed)
+    return [{"prompt": rng.integers(0, 50000, 5).tolist(), "completion": rng.integers(0, 50000, length).tolist()}
+            for _ in range(n)]
+
+
+def test_rescore_ars_reproduces_detect():
+    from wmdistill.rescore import SCORES, ExactNull, null_moments, rescore_samples
+
+    wm = GumbelWatermark(KeyStream(key=1234, vocab_size=50257))
+    samples = _random_samples(5, 30)
+    for s in samples:  # make some watermarked so p-values span a range
+        ids = torch.tensor([s["prompt"]])
+        for t in range(10):
+            ids = torch.cat([ids, wm.sample(torch.zeros(1, 50257), wm.keys.seeds_at_step(ids, t))[:, None]], 1)
+        s["completion"] = ids[0, 5:].tolist() + s["completion"]
+    moments = {k: null_moments(h) for k, h in SCORES.items()}
+    exact = {k: ExactNull(h) for k, h in SCORES.items() if k.startswith("opt")}
+    rows, _ = rescore_samples(wm, samples, 0.05, moments, exact)
+    det = [detect(wm, s["prompt"], s["completion"]) for s in samples]
+    # detect sums float32 scores, rescore float64
+    assert abs(rows["ars"]["mean_z_per_token"] - np.mean([d["z_per_token"] for d in det])) < 1e-4
+    assert abs(rows["ars"]["median_pvalue"] / np.median([d["pvalue"] for d in det]) - 1) < 1e-3
+
+
+def test_rescore_null_moments():
+    from wmdistill.rescore import SCORES, null_moments
+
+    for name, (mu, sd) in (("ars", (1, 1)), ("log", (-1, 1))):
+        m, s = null_moments(SCORES[name])
+        assert abs(m - mu) < 1e-4 and abs(s - sd) < 1e-3
+
+
+def test_rescore_null_calibration():
+    """Random text (independent of the key) is flagged at about alpha by every score."""
+    from wmdistill.rescore import SCORES, ExactNull, null_moments, rescore_samples
+
+    wm = GumbelWatermark(KeyStream(key=99, vocab_size=50257))
+    moments = {k: null_moments(h) for k, h in SCORES.items()}
+    exact = {k: ExactNull(h) for k, h in SCORES.items() if k.startswith("opt")}
+    rows, pooled = rescore_samples(wm, _random_samples(2000, 128, seed=1), 0.05, moments, exact)
+    assert abs(pooled.mean() - 0.5) < 0.005
+    for name, m in rows.items():
+        assert 0.03 < m["detect_rate"] < 0.075, (name, m["detect_rate"])

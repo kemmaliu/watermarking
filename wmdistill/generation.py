@@ -85,8 +85,8 @@ def generate(model, tok, prompts, *, vocab_size, max_new_tokens, batch_size, tem
 
 # ---- detection --------------------------------------------------------------------------------
 @torch.no_grad()
-def detect(wm: Watermark, prompt, completion, device="cpu", dedup=True):
-    """Test statistic and p-value for one sample.
+def scored_positions(wm: Watermark, prompt, completion, device="cpu", dedup=True):
+    """(seeds, tokens) of the completion positions a detector scores.
 
     With context-hashed seeds a repeated (context, token) pair re-uses the same key, which breaks
     the i.i.d. null; following standard practice only the first occurrence is scored.
@@ -102,8 +102,15 @@ def detect(wm: Watermark, prompt, completion, device="cpu", dedup=True):
             keep[j] = pair not in seen
             seen.add(pair)
     keep = keep.to(device)
-    scores = wm.token_scores(seeds[keep], toks[keep])
-    T, n = float(scores.sum()), int(keep.sum())
+    return seeds[keep], toks[keep]
+
+
+@torch.no_grad()
+def detect(wm: Watermark, prompt, completion, device="cpu", dedup=True):
+    """Test statistic and p-value for one sample (positions from scored_positions)."""
+    seeds, toks = scored_positions(wm, prompt, completion, device, dedup)
+    scores = wm.token_scores(seeds, toks)
+    T, n = float(scores.sum()), len(toks)
     z_per_tok = (T / max(n, 1) - wm.null_mean) / wm.null_std
     return {"T": T, "n": n, "pvalue": wm.pvalue(T, n), "z_per_token": z_per_tok}
 
