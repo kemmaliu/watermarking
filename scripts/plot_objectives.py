@@ -42,6 +42,9 @@ def style(ax, title, xlabel, ylabel=None):
 OBJECTIVES_8K = [
     ("data8000_h2", "lambda", "λ", "#2a78d6", "o", "CE + λ·L_stat"),
     ("softrev_data8000_h2", "beta", "β", "#1baf7a", "D", "soft, reverse KL"),
+    ("softrev_ce0.25_data8000_h2", "beta", "β", "#eda100", "^", "reverse KL + CE, α=0.25"),
+    ("softrev_ce0.5_data8000_h2", "beta", "β", "#e87ba4", "v", "reverse KL + CE, α=0.5"),
+    ("softrev_ce0.75_data8000_h2", "beta", "β", "#008300", "P", "reverse KL + CE, α=0.75"),
 ]
 
 
@@ -62,11 +65,18 @@ def objectives(runs=OBJECTIVES, out_name="objectives_h2.png", subtitle="h = 2, 2
             ax.plot(s["heldout_kl_to_teacher"], s[key], color=color, linewidth=2, marker=marker, markersize=6,
                     markeredgecolor=SURFACE, markeredgewidth=1.2, label=label)
             last = s.iloc[-1]
-            if col == "beta" and "rev" not in run or run == "soft_h2":  # label only the λ and reverse-KL series
+            if (col == "beta" and "rev" not in run) or run == "soft_h2" or "ce0.25" in run or "ce0.75" in run:
                 continue
             ax.annotate(f"{label.split(',')[0] if col == 'lambda' else label} {sym}={last[col]:g}",
                         (last["heldout_kl_to_teacher"], last[key]), fontsize=6.5, color=INK,
                         xytext=(4, 3), textcoords="offset points")
+    ref = R / "data32000_h2" / "results.csv"
+    if "8k" in out_name and ref.exists():
+        r = pd.read_csv(ref)
+        r = r[r["lambda"] == 0].iloc[0]
+        for ax, (key, _, _) in zip(axes, panels):
+            ax.scatter([r["heldout_kl_to_teacher"]], [r[key]], color=INK, marker="*", s=90, zorder=3,
+                       label="plain distillation, 32k texts")
     for ax, (key, title, logy) in zip(axes, panels):
         ax.scatter([base["heldout_kl_to_teacher"]], [base[key]], color=MUTED, marker="X", s=40, zorder=3,
                    label="base student (untrained)")

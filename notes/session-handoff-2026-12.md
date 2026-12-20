@@ -173,6 +173,21 @@ All runs use Gumbel, a 2000-text training set unless noted, `train.epochs=4`, 20
   Reverse KL is clean only for β ≤ 1.
 - Figures: `results/data_scaling.png`, `results/objectives_h2_8k.png`.
 
+### 2.8 Reverse KL + CE at 8k (`softrev_ce{0.25,0.5,0.75}_data8000_h2`, β ∈ {1.5, 2, 3})
+- Adding the hard-label CE term to reverse KL beats pure reverse KL on **both** watermark and repetition
+  at every β (β=3: α=0.5 gives z 0.54 / rep 0.28 vs pure reverse z 0.41 / rep 0.44).
+- α=0.75, β=1.5: detection 46% (57.5% `opt_0.001`), rep 0.057, teacher perplexity 37. Beats plain 8k
+  (34.5% / 48%, rep 0.019) at mild repetition cost.
+- α=0.75, β=3: z 0.42 ≈ plain distillation at **32k** (0.43), with 4× less data, but rep 0.18.
+- α=0.25–0.5, β=2–3: detection 71–87.5% (87–92.5% with `opt_0.001`), rep 0.19–0.41.
+- `opt_0.001` is the best detector for all CE + reverse students (e.g. 92.5% vs 78.5% `ars`). The simple
+  "detect with the training score" prediction does not hold for mixed objectives. Revisit the theory.
+- **Regularity:** on the z vs held-out-KL plot, all objectives (and plain 32k) lie near one line. Teacher-
+  forced distortion buys about the same watermark whatever the objective; objectives differ in data
+  efficiency and in the repetition cost KL doesn't see. Check with seeds.
+- Revised takeaway: key-aware training (reverse KL + CE) **substitutes for data** (about 4× here), at a
+  repetition cost that shrinks as α → 1. Next: reverse KL + CE at 32k.
+
 ---
 
 ## 3. Explanations from the session (my questions, answered)
