@@ -39,13 +39,19 @@ def style(ax, title, xlabel, ylabel=None):
     ax.set_title(title, fontsize=9, color=INK, loc="left")
 
 
-def objectives():
+OBJECTIVES_8K = [
+    ("data8000_h2", "lambda", "λ", "#2a78d6", "o", "CE + λ·L_stat"),
+    ("softrev_data8000_h2", "beta", "β", "#1baf7a", "D", "soft, reverse KL"),
+]
+
+
+def objectives(runs=OBJECTIVES, out_name="objectives_h2.png", subtitle="h = 2, 2000 training texts"):
     fig, axes = plt.subplots(1, 3, figsize=(15, 4.6), facecolor=SURFACE)
     panels = [("heldout_expected_z", "Watermark: held-out expected z", False),
               ("teacher_ppl", "Quality: teacher perplexity of samples (log)", True),
               ("rep3_rate", "Repetition: 3-gram rate of samples", False)]
     base = None
-    for run, col, sym, color, marker, label in OBJECTIVES:
+    for run, col, sym, color, marker, label in runs:
         p = R / run / "results.csv"
         if not p.exists():
             continue
@@ -56,9 +62,9 @@ def objectives():
             ax.plot(s["heldout_kl_to_teacher"], s[key], color=color, linewidth=2, marker=marker, markersize=6,
                     markeredgecolor=SURFACE, markeredgewidth=1.2, label=label)
             last = s.iloc[-1]
-            if run not in ("stat_h2", "soft_rev_h2"):  # direct-label only the two series the story is about
+            if col == "beta" and "rev" not in run or run == "soft_h2":  # label only the λ and reverse-KL series
                 continue
-            ax.annotate(f"{label.split(',')[0] if run == 'stat_h2' else label} {sym}={last[col]:g}",
+            ax.annotate(f"{label.split(',')[0] if col == 'lambda' else label} {sym}={last[col]:g}",
                         (last["heldout_kl_to_teacher"], last[key]), fontsize=6.5, color=INK,
                         xytext=(4, 3), textcoords="offset points")
     for ax, (key, title, logy) in zip(axes, panels):
@@ -71,10 +77,10 @@ def objectives():
             ax.axhline(0.018, color=MUTED, linestyle=":", linewidth=1.2, label="plain teacher text")
         style(ax, title, "held-out KL(student ‖ teacher)  (distortion →)")
     axes[0].legend(fontsize=7, frameon=False, labelcolor=INK)
-    fig.suptitle("h = 2, 2000 training texts: each line sweeps its objective's strength knob", fontsize=9,
+    fig.suptitle(f"{subtitle}: each line sweeps its objective's strength knob", fontsize=9,
                  color=MUTED, x=0.01, ha="left")
     fig.tight_layout()
-    out = R / "objectives_h2.png"
+    out = R / out_name
     fig.savefig(out, dpi=150, facecolor=SURFACE)
     print(f"wrote {out}")
 
@@ -114,4 +120,5 @@ def data_scaling():
 
 if __name__ == "__main__":
     objectives()
+    objectives(OBJECTIVES_8K, "objectives_h2_8k.png", "h = 2, 8000 training texts")
     data_scaling()

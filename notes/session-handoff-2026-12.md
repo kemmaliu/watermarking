@@ -157,6 +157,22 @@ All runs use Gumbel, a 2000-text training set unless noted, `train.epochs=4`, 20
 - The memorization gap shrinks with more data.
 - Figure: `results/data_scaling.png`.
 
+### 2.7 32k data and reverse KL at 8k (`data32000_h2`, `softrev_data8000_h2`)
+- **Plain distillation keeps scaling:** at λ=0, detection goes 12% → 34.5% → **76%** (2k/8k/32k; 83.5%
+  with `opt_0.001`). Held-out z 0.098 → 0.219 → 0.433 (about ×2 per ×4 data, i.e. ∝ √n). Repetition
+  stays ~0.019, and teacher perplexity stays ≈ the base student's. The memorization gap stays small.
+  Held-out KL to the plain teacher grows (0.52 → 0.87): inheriting the key tilt *is* a deviation from
+  the plain teacher.
+- λ=0.3 at 32k: 98.5% detection, but repetition 0.22 and teacher perplexity 60.
+- **Reverse KL at 8k, β 0.5 → 3:** z 0.047 → 0.41, detection 3% → 61%, but repetition 0.04 → 0.44 and
+  teacher perplexity 29 → 7. That's the predicted mode collapse at large β. On teacher-forced KL it's
+  about 2× more efficient than λ=0 at equal z (β=1.5: z 0.21 at KL 0.55 vs λ=0: 0.22 at 0.66), but it
+  costs repetition that KL doesn't capture.
+- **Takeaway so far:** the cleanest route to a strong inherited watermark at this scale is **plain
+  distillation with more data**. Key-aware objectives buy watermark per unit of data at a quality cost.
+  Reverse KL is clean only for β ≤ 1.
+- Figures: `results/data_scaling.png`, `results/objectives_h2_8k.png`.
+
 ---
 
 ## 3. Explanations from the session (my questions, answered)
@@ -299,11 +315,7 @@ design (float cumsum in inverse-transform *sampling* only; detection is unaffect
 
 ## 6. Current state and next steps
 
-**Running / to collect:**
-- `softrev_data8000_h2`: reverse KL, 8k texts, β ∈ {0.5, 1, 1.5, 2, 3}. Watch whether z keeps rising
-  and whether repetition climbs past β=1.
-- `data32000_h2`: finished, needs rescore + copy + push. Then re-run
-  `python scripts/plot_objectives.py` for the data-scaling figure.
+**Collected:** `data32000_h2` and `softrev_data8000_h2` (see §2.7). Nothing is running.
 
 **Next (proposed):**
 1. **Advisor meeting** with the figures. Questions:
