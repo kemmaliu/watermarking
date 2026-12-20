@@ -1,4 +1,4 @@
-# Watermark distillation: session handoff (Dec 17–20, 2026)
+# Watermark distillation: session handoff (Dec 17–21, 2026)
 
 This document hands off a working session with Claude Code on the `wmdistill` repo
 (github.com/kemmaliu/watermarking). The goal was to re-learn the codebase, run experiments on FASRC,
@@ -15,28 +15,33 @@ cluster workflow and its gotchas; (5) current state and next steps.
 - **Question:** a teacher LM writes Gumbel-watermarked text with a secret key, and a smaller
   student is fine-tuned on that text. When the student samples **without the key**, does its text
   still carry the watermark? Can a key-aware training loss make it carry more?
-- **Main findings so far** (SmolLM2-360M teacher → SmolLM2-135M student, C4 prompts, all single seed):
+- **Main findings so far** (SmolLM2-360M teacher → SmolLM2-135M student, C4 prompts, single seed so far):
   1. **Learnability vs hash context width h.** Transfer collapses as h grows (held-out z ≈ 0.26 →
-     0.10 → 0.034 → 0.0001 for h = 1..4). At h=4, over 90% of what the student learns is memorization
-     of its training texts.
-  2. **Data is the biggest lever.** At h=2, going from 2k to 8k training texts raised plain-distillation
-     detection from 12% to 34.5% (48% with the paper's detector), and the λ=0.3 student from 51% to
-     96.5%, with no quality cost for λ=0. The 32k run has finished but its results aren't collected yet.
-  3. **Detection (advisor's paper).** The optimal score h*_Δ of Li, Ruan, Wang, Long & Su detects
-     inherited watermarks 1.4–1.7× better than Aaronson's rule for plain distillation. Students
-     trained toward Aaronson's score are best detected by Aaronson's score. Early evidence that
-     *the training score and the detection score should be designed together*.
-  4. **Objectives.** The original λ loss gains watermark by **looping** (repetition up to 0.74).
-     Forward-KL soft labels **hedge** (entropy inflation, teacher perplexity up to ~600).
-     **Reverse-KL soft labels** are the first objective that adds watermark while keeping quality
-     (perplexity ≈ teacher's, lowest distortion), but their signal is still small at 2k texts.
-  5. **Methodological catches:** (a) the teacher looped at small h, which inflated early results, and
+     0.10 → 0.034 → 0.0001 for h = 1..4 at 2k texts). At h=4, over 90% of what the student learns is
+     memorization of its training texts.
+  2. **Data is the biggest lever.** At h=2, plain distillation (λ=0) gives detection 12% → 34.5% → **76%**
+     for 2k → 8k → 32k training texts (83.5% with the paper's detector), z ∝ √n, with **no quality cost**
+     (repetition ~0.019).
+  3. **Detection (advisor's paper).** The optimal score h*_Δ (Δ=0.001) of Li, Ruan, Wang, Long & Su is
+     the best detector for almost every student (+7 to +14 points over Aaronson's rule). Only students
+     trained hard toward Aaronson's score (λ objective, large λ) are better detected by Aaronson's rule,
+     so the simple "detect with the training score" idea holds only partly.
+  4. **Objectives.** The λ loss gains watermark by **looping**; forward-KL soft labels **hedge**
+     (perplexity up to ~600); pure reverse KL is clean for β ≤ 1 but **collapses** at larger β.
+     **Reverse KL + CE** (α·CE + (1−α)·KL(student ‖ tilted teacher)) is the best key-aware objective:
+     at 8k texts, α=0.75 β=3 matches plain distillation at **32k** (z ≈ 0.42) with 4× less data, at a
+     repetition cost (0.18) that shrinks as β drops. So key-aware training **substitutes for data**.
+  5. **Regularity:** on held-out z vs held-out KL(student ‖ teacher), all objectives (and plain 32k)
+     lie near one line. Objectives differ in data efficiency and in the repetition cost KL doesn't see.
+  6. **Methodological catches:** (a) the teacher looped at small h, which inflated early results, and
      was fixed; (b) the held-out diagnostic had a copying bias, which was fixed; (c) the paper's
      normal-approximation threshold is badly miscalibrated at ~128 tokens, and was replaced with an
-     exact null.
-- **In flight:** reverse KL with 8k texts and β ∈ {0.5, 1, 1.5, 2, 3} (`softrev_data8000_h2`), plus
-  collecting `data32000_h2`.
-- **Next:** meet the advisor; add seeds; possibly scale models; settle the theory depth.
+     exact null; (d) changing `seed` alone gives near-identical replicates (Gumbel decoding is
+     deterministic given key + prompt), so **replicates vary the watermark key**.
+- **Thesis scope:** the thesis should equal **2–3 papers' worth of results** by March 11. Everything
+  above is **Paper 1**. Candidates for Papers 2 and 3 are in §7.
+- **In flight (overnight Dec 21):** `scripts/overnight_20261221.sh` (§6).
+- **Next:** collect the overnight runs; meet the advisor; pick Papers 2/3; Llama scale-up debug.
 
 ---
 
@@ -300,6 +305,17 @@ git pull && git add results && git commit -m "..." && git push
   as long as the changes are backward compatible.
 - Use a new `exp_name` whenever data-defining settings change (the config check enforces this).
 
+### Scripts (preferred over pasting long commands)
+- `bash scripts/collect.sh 'grid_*' 'softrev_ce*'` re-scores and copies every finished run matching
+  the patterns into `results/`, skipping unfinished ones. Then `git add results && git commit && git push`.
+- Batch submissions go in a dated script (e.g. `scripts/overnight_20261221.sh`), run detached:
+  `nohup bash scripts/<name>.sh > <name>.log 2>&1 &`, monitored with `tail -f <name>.log`.
+- Re-submitting an existing `exp_name` with the **full** value list (e.g. all βs) skips finished values
+  and reuses cached teacher data. Passing only the new values would make aggregate overwrite
+  `results.csv` with just those.
+- **Replicates:** vary `watermark.key`, `seed` and `train.data_seed` together (keys used: 15485863,
+  32452843, 49979687).
+
 ### Useful submit recipes
 ```bash
 # λ objective sweep
@@ -321,7 +337,8 @@ git pull && git add results && git commit -m "..." && git push
 | 9653adc | soft-label objective (tilted teacher), β sweep axis, `heldout_kl_to_teacher` |
 | 406f913 | `rescore` stage: ars / log / opt_Δ with exact nulls; pivot histograms |
 | 8e906ea | `train.soft_kl=reverse` |
-| figures | `scripts/plot_hsweep.py [prefix]`, `scripts/plot_tradeoff.py`, `scripts/plot_objectives.py` |
+| figures | `scripts/plot_hsweep.py [prefix]`, `scripts/plot_tradeoff.py`, `scripts/plot_objectives.py` (→ `objectives_h2.png`, `objectives_h2_8k.png`, `data_scaling.png`) |
+| 5346611 | `scripts/overnight_20261221.sh`, `scripts/collect.sh` |
 
 Tests: `python -m pytest -p no:cov tests -k "not mps"` (28 pass). One MPS-only test is flaky by
 design (float cumsum in inverse-transform *sampling* only; detection is unaffected).
@@ -330,7 +347,20 @@ design (float cumsum in inverse-transform *sampling* only; detection is unaffect
 
 ## 6. Current state and next steps
 
-**Collected:** `data32000_h2` and `softrev_data8000_h2` (see §2.7). Nothing is running.
+**Collected:** everything through §2.8.
+
+**Submitted overnight (Dec 21), `scripts/overnight_20261221.sh`, ~39 sweeps:**
+1. `softrev_ce0.75_data8000_h2`: β ∈ {0, 0.25, 0.5, 0.75, 1, 1.5, 2, 3} (1.5/2/3 already done). Looks
+   for a **"free" watermark**: z above plain 8k (0.22) with repetition ≈ 0.02. β=0 is the no-tilt control
+   (CE + reverse KL to the plain teacher).
+2. `softrev_ce0.5_data8000_h2`: same β list.
+3. `softrev_ce0.75_data32000_h2`: β ∈ {0, 0.5, 1, 1.5, 3}. Do the objective and data stack?
+4. `grid_h{1..4}_n{2000,8000,32000}_r{0,1,2}`: plain distillation (λ=0), 3 watermark keys. Paper 1's
+   main figure: inheritance vs h × data with error bars, and whether larger h is "needs more data"
+   (e.g. z ∝ √n with an h-dependent constant) or truly unlearnable.
+
+To collect: `bash scripts/collect.sh 'grid_*' 'softrev_ce*'`, then commit + push. Figures still to
+make: grid plot (z and detection vs n per h, mean ± range over keys) and the updated 8k objectives plot.
 
 **Next (proposed):**
 1. **Advisor meeting** with the figures. Questions:
@@ -344,9 +374,12 @@ design (float cumsum in inverse-transform *sampling* only; detection is unaffect
    - Quality metrics (MAUVE, LLM judge), number of seeds.
    - Venue and timeline: COLM ~March or NeurIPS ~May (check dates); co-authorship.
    - Include KGW as a distortionary reference?
-2. **Seeds:** 3 seeds for the key settings before quoting numbers.
-3. **Reverse KL × more data:** 32k if 8k looks good, also h=3.
-4. **Theory:** formalize the weak-alternative efficiency ⇒ best detector = training score; the KL
+2. **Replicates:** the overnight grid covers plain distillation. Add key replicates for the best
+   reverse KL + CE setting once chosen.
+3. **Reverse KL + CE at h=3** (and h=4 with 32k): does key-aware training help where plain
+   distillation fails?
+4. **Theory:** formalize the weak-alternative efficiency (pivot density 1 + π·ε·s(y)); revise the
+   "best detector = training score" claim given that `opt_0.001` wins for mixed objectives; the KL
    frontier (tilting is KL-optimal) as a reference curve on the strength-vs-distortion plot (step 2b,
    not yet built).
 5. **Quality metrics** beyond teacher perplexity and repetition.
@@ -355,3 +388,39 @@ design (float cumsum in inverse-transform *sampling* only; detection is unaffect
 
 **Caveats to keep in mind:** single seed everywhere; small models; teacher-forced diagnostics don't
 capture generation drift; the theory is a sketch.
+
+---
+
+## 7. Thesis structure and paper ideas (Dec 21)
+
+The thesis should equal **2–3 papers** (~100 pages because of longer phrasing, not padding).
+
+**Paper 1 (everything in this document):** learnability of inherited watermarks (h, data,
+memorization), their optimal detection (advisor's framework: weak, patchy alternative), and
+key-aware objectives (tilted soft labels; λ loops, forward KL hedges, reverse KL collapses; reverse
+KL + CE substitutes for data).
+
+**Candidates for Papers 2 and 3** (to discuss with the advisor):
+1. **Model-level tests for "was this model trained on my watermarked outputs?"** *(recommended for
+   Paper 2)*. Test the suspect *model* through its next-token probabilities (`Σ_w p(w)·z(w)`, already
+   implemented as `expected_score`) instead of its text. Probably far more powerful (text detectors
+   found nothing at h=4).
+   - Statistical content: a pivot/null for the model-level statistic, an optimal test in Li et al.'s
+     style, query complexity vs h and data, black-box (top-k) vs gray-box (full logits).
+   - Threat model: an unauthorized distiller is exactly a λ=0 student.
+   - Position against Sander et al., "Watermarking Makes Language Models Radioactive" (NeurIPS 2024).
+   - Fold in: how much watermarked data (fraction ρ) makes a model detectable.
+2. **Designing watermarks for (or against) inheritance** *(recommended for Paper 3)*.
+   - Inheritance is controlled by how often key contexts repeat, so key schemes can set it on purpose:
+     coarse/semantic context hashing for open-weight models that *should* carry the watermark, or
+     effectively unlearnable keys against spoofing.
+   - Trade-off theory: inheritability vs detection efficiency vs security.
+   - Compare Gumbel, inverse transform, KGW, and possibly SynthID-Text.
+   - Needs new key schemes in `keys.py`.
+3. **Dose-response for watermarked training data** (fraction ρ of watermarked text). Overlaps with
+   Sander et al., so better as a section of Paper 2.
+4. Weaker: robustness/removal (further fine-tuning, paraphrase); spoofing via inherited watermarks;
+   a standalone learnability theory (probably fits in Paper 1).
+
+**Rough timeline:** experiments and theory mostly done by **mid-February**, writing from then until
+March 11.
