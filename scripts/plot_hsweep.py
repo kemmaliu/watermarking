@@ -1,7 +1,8 @@
-"""Summary figure for the context-width sweep: results/hsweep_h{1..4} -> results/hsweep_summary.png
+"""Summary figure for the context-width sweep: results/<prefix>_h{1..4} -> results/<prefix>_summary.png
 
-    python scripts/plot_hsweep.py
+    python scripts/plot_hsweep.py [prefix]      # default prefix: hsweep
 """
+import sys
 from pathlib import Path
 
 import matplotlib
@@ -15,10 +16,10 @@ LAM_COLORS = {0.0: "#2a78d6", 0.6: "#eb6834"}
 INK, MUTED, GRID, SURFACE = "#1a1a19", "#6b6a64", "#e4e3dd", "#fcfcfb"
 
 
-def load():
+def load(prefix):
     rows = []
     for h in HS:
-        df = pd.read_csv(Path("results") / f"hsweep_h{h}" / "results.csv")
+        df = pd.read_csv(Path("results") / f"{prefix}_h{h}" / "results.csv")
         df["h"] = h
         rows.append(df)
     return pd.concat(rows, ignore_index=True)
@@ -47,8 +48,8 @@ def control(df, name, col):
     return df[df["control"] == name].sort_values("h")[col].to_numpy()
 
 
-def main():
-    df = load()
+def main(prefix="hsweep"):
+    df = load(prefix)
     students = df[df["lambda"].notna()]
     fig, axes = plt.subplots(1, 3, figsize=(12, 3.6), facecolor=SURFACE)
 
@@ -84,10 +85,10 @@ def main():
     ax.legend(fontsize=7, frameon=False, labelcolor=INK, handlelength=3.5)
 
     fig.tight_layout()
-    out = Path("results") / "hsweep_summary.png"
+    out = Path("results") / f"{prefix}_summary.png"
     fig.savefig(out, dpi=150, facecolor=SURFACE)
     print(f"wrote {out}")
 
 
 if __name__ == "__main__":
-    main()
+    main(*sys.argv[1:])
