@@ -309,3 +309,42 @@ def test_rescore_null_calibration():
     assert abs(pooled.mean() - 0.5) < 0.005
     for name, m in rows.items():
         assert 0.03 < m["detect_rate"] < 0.075, (name, m["detect_rate"])
+
+
+def test_reverse_soft_loss_zero_at_match_and_pushes_toward_high_score_tokens():
+    from wmdistill.train import soft_loss, tilted_log_target
+
+    wm, n = make(GumbelWatermark), 64
+    seeds = torch.arange(n)
+    t_logits = torch.randn(n, V, generator=torch.Generator().manual_seed(0))
+    log_q, _ = tilted_log_target(t_logits, seeds, wm, 0.5)
+    loss, _ = soft_loss(log_q.clone(), t_logits, seeds, wm, beta=0.5, reverse=True)
+    assert abs(float(loss)) < 1e-5  # student already equals the tilted target
+    s_logits = torch.zeros(n, V, requires_grad=True)
+    soft_loss(s_logits, torch.zeros(n, V), seeds, wm, beta=1.0, chunk=16, reverse=True)[0].backward()
+    # uniform student: -grad ∝ log q - mean, monotone in z
+    assert torch.equal((-s_logits.grad).argsort(-1), wm.standardized_score_vectors(seeds).argsort(-1))
+
+
+def test_reverse_kl_is_mode_seeking():
+    """A student that can't see the key: one shared distribution must fit targets tilted toward
+    different (key-dependent) tokens at each position. Forward KL hedges across all of them
+    (higher entropy); reverse KL concentrates on the shared teacher mode."""
+    from wmdistill.train import soft_loss
+
+    wm, n = make(GumbelWatermark), 64
+    seeds = torch.arange(n)
+    t_logits = (torch.randn(V, generator=torch.Generator().manual_seed(2)) * 2).expand(n, V)
+    ent = {}
+    for rev in (False, True):
+        shared = torch.zeros(V, requires_grad=True)
+        opt = torch.optim.Adam([shared], lr=0.05)
+        for _ in range(400):
+            opt.zero_grad()
+            soft_loss(shared.expand(n, V), t_logits, seeds, wm, beta=1.0, reverse=rev)[0].backward()
+            opt.step()
+        p = torch.softmax(shared.detach(), -1)
+        ent[rev] = float(-(p * p.log()).sum())
+    teacher_ent = float(-(torch.softmax(t_logits[0], -1) * torch.log_softmax(t_logits[0], -1)).sum())
+    assert ent[False] > teacher_ent + 0.1  # forward KL: entropy inflated above the teacher's
+    assert ent[True] < ent[False] - 0.1

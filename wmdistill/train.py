@@ -15,6 +15,8 @@ Objective "soft" (train.objective=soft) replaces this with Hinton-style hard + s
 
     L = alpha * CE  +  (1 - alpha) * mean_t KL(q_beta,t || p_student,t),   q_beta ∝ p_teacher * exp(beta z_t)
 
+(train.soft_kl=reverse uses KL(p_student || q_beta) instead; see soft_loss.)
+
 The watermarked teacher's own soft label is one-hot (decoding is deterministic given the key), and
 the plain teacher's carries no watermark; q_beta interpolates (beta = 0: plain distillation).
 The train log's "stat" field holds the KL term in this mode.
@@ -90,20 +92,26 @@ def tilted_log_target(t_logits, seeds, wm: Watermark, beta):
     return torch.log_softmax(torch.log_softmax(t_logits.float(), -1) + beta * z, -1), z
 
 
-def _tilted_kl(s_logits, t_logits, seeds, wm: Watermark, beta):
+def _tilted_kl(s_logits, t_logits, seeds, wm: Watermark, beta, reverse=False):
     log_q, z = tilted_log_target(t_logits, seeds, wm, beta)
     log_p = torch.log_softmax(s_logits.float(), -1)
-    q = log_q.exp()
-    kl = (q * (log_q - log_p)).sum(-1)
-    return kl, (q * z).sum(-1), (log_p.exp() * z).sum(-1)
+    q, p = log_q.exp(), log_p.exp()
+    kl = (p * (log_p - log_q)).sum(-1) if reverse else (q * (log_q - log_p)).sum(-1)
+    return kl, (q * z).sum(-1), (p * z).sum(-1)
 
 
-def soft_loss(s_logits, t_logits, seeds, wm: Watermark, beta, chunk=256):
-    """mean_t KL(q_beta,t || p_student,t) over flattened completion positions (checkpointed chunks)."""
+def soft_loss(s_logits, t_logits, seeds, wm: Watermark, beta, chunk=256, reverse=False):
+    """mean_t KL over flattened completion positions (checkpointed chunks).
+
+    forward: KL(q_beta || p_student), mass-covering: a student that can't tell which tokens the key
+             favors spreads probability over all of them (entropy up, text drifts).
+    reverse: KL(p_student || q_beta), mode-seeking: the student may ignore target mass it can't
+             model (as argued for generative distillation in MiniLLM, Gu et al. 2024).
+    """
     KL, TZ, SZ = [], [], []
     for s in range(0, s_logits.shape[0], chunk):
         kl, tz, sz = checkpoint(_tilted_kl, s_logits[s: s + chunk], t_logits[s: s + chunk],
-                                seeds[s: s + chunk], wm, beta, use_reentrant=False)
+                                seeds[s: s + chunk], wm, beta, reverse, use_reentrant=False)
         KL.append(kl)
         TZ.append(tz.detach())
         SZ.append(sz.detach())
@@ -176,6 +184,9 @@ def train_student(student, tok, samples, wm: Watermark, lam: float, tcfg: dict, 
     if soft and (teacher is None or beta is None):
         raise ValueError("objective=soft needs the teacher model and beta")
     alpha = float(tcfg.get("alpha", 0.0))
+    soft_kl = tcfg.get("soft_kl", "forward")
+    if soft_kl not in ("forward", "reverse"):
+        raise ValueError(f"unknown train.soft_kl {soft_kl!r}")
     student.train()
     if tcfg.get("gradient_checkpointing"):
         student.gradient_checkpointing_enable()
@@ -212,7 +223,7 @@ def train_student(student, tok, samples, wm: Watermark, lam: float, tcfg: dict, 
                 with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16, enabled=amp):
                     t_logits = teacher(input_ids=ids, attention_mask=attn).logits[:, :-1, :V]
                 ls, info = soft_loss(logits[comp_mask] / temperature, t_logits[comp_mask] / temperature, seeds,
-                                     wm, beta, tcfg.get("stat_chunk", 256))
+                                     wm, beta, tcfg.get("stat_chunk", 256), reverse=soft_kl == "reverse")
                 del t_logits
             elif lam > 0:
                 ls, info = stat_loss(logits[comp_mask], seeds, ids[:, 1:][comp_mask], seq_idx, ids.shape[0],

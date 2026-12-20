@@ -42,6 +42,7 @@ train:
   gradient_checkpointing: false
   objective: stat            # stat: (1-λ) CE + λ L_stat, sweeps `lambdas` | soft: α CE + (1-α) KL(q_β || student), sweeps `betas`
   alpha: 0.0                 # soft: weight of the hard-label CE term
+  soft_kl: forward           # soft: forward KL(q_β || student) (mass-covering) | reverse KL(student || q_β) (mode-seeking)
   stat_loss: match           # match: (E_student[T]/n - T_teacher(Y)/n)^2 | max: -E_student[T]/n
   stat_chunk: 256            # rows of [n, V] score matrix materialized at once
   train_on_prompt: false

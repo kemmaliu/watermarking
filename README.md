@@ -38,7 +38,9 @@ The watermarked teacher's own soft label is one-hot (its decoding is determinist
 the plain teacher's soft labels carry no watermark; q_β interpolates. β = 0 is ordinary soft-label
 distillation from the plain teacher. Among distributions at a given KL from p_teacher, q_β has the
 highest expected z. The sweep runs over `betas` instead of `lambdas` (dirs `beta_<β>`, plot
-`beta_sweep.png`); the teacher model is loaded during student training.
+`beta_sweep.png`); the teacher model is loaded during student training. `train.soft_kl=reverse` swaps in the
+mode-seeking KL(p_student ‖ q_β): forward KL makes a student that can't tell which tokens the key
+favors spread probability over all of them, which inflates entropy and degrades samples.
 
 ## Running
 
