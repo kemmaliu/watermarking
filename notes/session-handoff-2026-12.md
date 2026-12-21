@@ -313,6 +313,13 @@ git pull && git add results && git commit -m "..." && git push
 - Re-submitting an existing `exp_name` with the **full** value list (e.g. all βs) skips finished values
   and reuses cached teacher data. Passing only the new values would make aggregate overwrite
   `results.csv` with just those.
+- Run `collect.sh` as a job on the non-preemptible `shared` partition:
+  `sbatch -p shared -A sur_lab -c 4 --mem 8G -t 3:00:00 -o collect_%j.log --wrap "bash scripts/collect.sh '<pattern>'"`.
+  (`serial_requeue` jobs can be preempted.) Only collect once `squeue` is empty: runs that already had a
+  `results.csv` from an earlier round look "finished".
+- Summary figures: `python scripts/plot_story.py` → `results/story/1..4_*.png`. Captions state setup,
+  metric definitions and parameter values, checked against each run's `config.yaml`. No interpretive text
+  in figures (user preference).
 - **Replicates:** vary `watermark.key`, `seed` and `train.data_seed` together (keys used: 15485863,
   32452843, 49979687).
 
