@@ -24,7 +24,7 @@ import math
 import numpy as np
 import torch
 
-from .common import check_run_config, key_vocab_size, read_jsonl, run_dir, student_dir, sweep_axis, sweep_jobs
+from .common import check_run_config, key_vocab_size, read_jsonl, run_dir, sweep_axis
 from .generation import scored_positions
 from .watermarks import make_watermark
 
@@ -114,8 +114,13 @@ def _sources(cfg, wm_name):
     out = [(c, d / f) for c, f in (("teacher_watermarked", f"teacher_{wm_name}_eval.jsonl"),
                                    ("teacher_plain", "teacher_plain_eval.jsonl"),
                                    ("student_base", "student_base_eval.jsonl"))]
-    col = sweep_axis(cfg)[0]
-    out += [(f"{col}={v:g}", student_dir(cfg, wm, v) / "samples.jsonl") for wm, v in sweep_jobs(cfg) if wm == wm_name]
+    # Students are found on disk, not from the config's sweep list: a run dir's config.yaml records the
+    # first submission, and later re-submissions with more values add student dirs it doesn't list.
+    col, prefix, _ = sweep_axis(cfg)
+    found = []
+    for p in (d / "students" / wm_name).glob(f"{prefix}_*/samples.jsonl"):
+        found.append((float(p.parent.name[len(prefix) + 1:]), p))
+    out += [(f"{col}={v:g}", p) for v, p in sorted(found)]
     return [(name, p) for name, p in out if p.exists()]
 
 

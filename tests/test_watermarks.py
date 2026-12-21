@@ -348,3 +348,19 @@ def test_reverse_kl_is_mode_seeking():
     teacher_ent = float(-(torch.softmax(t_logits[0], -1) * torch.log_softmax(t_logits[0], -1)).sum())
     assert ent[False] > teacher_ent + 0.1  # forward KL: entropy inflated above the teacher's
     assert ent[True] < ent[False] - 0.1
+
+
+def test_rescore_finds_students_not_in_config_sweep_list(tmp_path):
+    """Re-submitting a run with more betas adds student dirs the run's config.yaml doesn't list."""
+    from wmdistill.common import load_config, run_dir, student_dir
+    from wmdistill.rescore import _sources
+
+    cfg = load_config("configs/default.yaml", [f"output_dir={tmp_path}", "exp_name=x", "train.objective=soft",
+                                               "betas=[1.5]"])
+    for v in (0.0, 0.25, 1.5):
+        d = student_dir(cfg, "gumbel", v)
+        d.mkdir(parents=True)
+        (d / "samples.jsonl").write_text("")
+    (run_dir(cfg) / "teacher_plain_eval.jsonl").write_text("")
+    names = [n for n, _ in _sources(cfg, "gumbel")]
+    assert names == ["teacher_plain", "beta=0", "beta=0.25", "beta=1.5"]
