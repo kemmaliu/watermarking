@@ -339,7 +339,13 @@ def fig4():
             kind = "plain distillation" if src == "lambda=0" else "λ objective or tilted soft labels"
             pts.append(dict(run=p.parent.name, ars=s["ars"], opt=s["opt_0.001"], kind=kind))
     df = pd.DataFrame(pts)
-    W, H = 7.6, 9.8
+    shown = ({f"hsweep_h{h}" for h in range(1, 5)} | {f"hsweep_skip_h{h}" for h in range(1, 5)}
+             | {f"grid_h{h}_n{n}_r{r}" for h in range(1, 5) for n in NS for r in range(3)}
+             | {s[0] for series in PANELS.values() for s in series})
+    extra = set(df["run"]) - shown
+    expected_extra = {"stat_h3", "soft_h3", "soft_lr1e4_h2", "data2000_h2", "smol_mid", "smol_h4"}
+    assert extra == expected_extra, f"caption lists {sorted(expected_extra)}, data has {sorted(extra)}"
+    W, H = 7.6, 10.4
     fig, ax = plt.subplots(figsize=(W, H), facecolor=SURFACE)
     ax.plot([0, 1], [0, 1], color=MUTED, linestyle="--", linewidth=1, label="y = x")
     summary = []
@@ -357,9 +363,12 @@ def fig4():
           "Li et al. (2025) score, Δ = 0.001")
     ax.legend(fontsize=7, frameon=False, labelcolor=INK, loc="lower right")
     bottom = caption(fig, [
-        f"Each point is one trained student whose texts have been re-scored with both scores ({len(df)} students "
-        f"from {df['run'].nunique()} runs of this project; settings as in figures 1–3, plus two early runs with a "
-        "teacher without repeat-skipping). Both axes: fraction of the student's 200 texts "
+        f"Each point is one trained student ({len(df)} students from {df['run'].nunique()} runs): all runs in "
+        "figures 1–3, plus 6 runs not shown there: the λ objective (λ = 0, 0.3, 0.6, 0.9) and forward-KL soft labels "
+        "(α = 0, β = 0–1) at h = 3 with 2,000 texts; forward-KL soft labels with learning rate 1e-4 (h = 2, 2,000 "
+        "texts, β = 0, 0.5); plain distillation and λ = 0.3 with 2,000 texts from the C4 train split (h = 2); and two "
+        "early runs (h = 2 and h = 4, λ = 0, 0.3, 0.6, 0.9) whose teacher did not use repeat-skipping and whose "
+        "training settings were not recorded. Both axes: fraction of the student's 200 texts "
         "with p-value < 0.01. Y = the key's number U for each written token; Y ~ Uniform(0,1) for text written "
         "without the key. Aaronson score: −log(1 − Y). Li et al. score (for Δ < 0.5): log(Y^(Δ/(1−Δ)) + "
         "Y^((1−Δ)/Δ)), the score that Li, Ruan, Wang, Long & Su (2025) derive as optimal when every next-token "
