@@ -1,11 +1,10 @@
-"""Summary figures of what we've learned so far -> results/story/*.png
+"""Summary figures -> results/story/*.png   (python scripts/plot_story.py)
 
-    python scripts/plot_story.py
-
-1. teacher_looping   early results were inflated by a looping teacher; fixing it halves transfer
-2. inheritance_grid  inherited watermark vs training data, per hash context width h (3 keys each)
-3. objectives        watermark strength vs text-quality cost for every training method (h = 2)
-4. detectors         Li et al.'s optimal score vs Aaronson's score on every trained student
+Figures carry no interpretive titles: only data, axis labels and factual annotations.
+1. teacher_looping   teacher repetition and student detection vs h, with / without repeat-skipping
+2. inheritance_grid  held-out z, detection and held-out/training ratio vs training-set size, per h (3 keys)
+3. objectives        detection vs repetition for every trained student at h = 2
+4. detectors         detection under Li et al.'s score vs Aaronson's score, every trained student
 """
 from pathlib import Path
 
@@ -21,6 +20,7 @@ OUT = R / "story"
 INK, MUTED, GRID, SURFACE = "#1a1a19", "#6b6a64", "#e4e3dd", "#fcfcfb"
 H_COLORS = {1: "#86b6ef", 2: "#3987e5", 3: "#1c5cab", 4: "#0d366b"}  # ordinal: darker = larger h
 NORMAL_REP = 0.019  # 3-gram repetition of plain teacher text
+REF_RED = "#d03b3b"  # reference lines for unwatermarked (normal) text
 
 
 def style(ax, title, xlabel, ylabel=None):
@@ -38,9 +38,8 @@ def style(ax, title, xlabel, ylabel=None):
     ax.set_title(title, fontsize=9, color=INK, loc="left")
 
 
-def save(fig, name, headline):
-    fig.suptitle(headline, fontsize=10, color=INK, x=0.01, ha="left", fontweight="bold")
-    fig.tight_layout()
+def save(fig, name, bottom=0.0):
+    fig.tight_layout(rect=(0, bottom, 1, 1))
     OUT.mkdir(exist_ok=True)
     fig.savefig(OUT / name, dpi=150, facecolor=SURFACE)
     plt.close(fig)
@@ -66,22 +65,24 @@ def control(path, name):
 def teacher_looping():
     hs = [1, 2, 3, 4]
     fig, axes = plt.subplots(1, 2, figsize=(10, 3.8), facecolor=SURFACE)
-    for prefix, color, label in (("hsweep", "#eb6834", "original teacher (loops)"),
-                                 ("hsweep_skip", "#2a78d6", "fixed teacher (no loops)")):
+    for prefix, color, label in (("hsweep", MUTED, "teacher without repeat-skipping"),
+                                 ("hsweep_skip", "#2a78d6", "teacher with repeat-skipping")):
         rep = [control(R / f"{prefix}_h{h}" / "results.csv", "teacher_watermarked")["rep3_rate"] for h in hs]
         det = [student(R / f"{prefix}_h{h}" / "results.csv", "lambda", 0.0)["detect_rate"] for h in hs]
         line(axes[0], hs, rep, color, label)
         line(axes[1], hs, det, color, label)
-    axes[0].axhline(NORMAL_REP, color=MUTED, linestyle=":", linewidth=1.2, label="normal text")
-    style(axes[0], "Repetition in the watermarked teacher's own text", "hash context width h",
-          "3-gram repetition rate")
-    style(axes[1], "Student detection rate (plain distillation, 2,000 texts)", "hash context width h",
-          "fraction of student texts detected")
+    plain_rep = [control(R / f"hsweep_skip_h{h}" / "results.csv", "teacher_plain")["rep3_rate"] for h in hs]
+    plain_det = [control(R / f"hsweep_skip_h{h}" / "results.csv", "teacher_plain")["detect_rate"] for h in hs]
+    axes[0].plot(hs, plain_rep, color=REF_RED, linestyle=":", linewidth=1.8, label="normal (unwatermarked) text")
+    axes[1].plot(hs, plain_det, color=REF_RED, linestyle=":", linewidth=1.8,
+                 label="normal (unwatermarked) text (false positives)")
+    style(axes[0], "Watermarked teacher text", "hash context width h", "3-gram repetition rate")
+    style(axes[1], "Student text (plain distillation, 2,000 training texts)", "hash context width h",
+          "detection rate (p < 0.01, Aaronson score)")
     for ax in axes:
         ax.set_xticks(hs)
         ax.legend(fontsize=7, frameon=False, labelcolor=INK)
-    save(fig, "1_teacher_looping.png",
-         "1. Early results were inflated: the watermarked teacher looped, and the student copied the loops")
+    save(fig, "1_teacher_looping.png")
 
 
 # ---- 2. the main grid ------------------------------------------------------------------------
@@ -118,11 +119,11 @@ def inheritance_grid():
     # sqrt(n) guide through the h = 1 starting point
     n = np.array([2000, 32000])
     z0 = df[(df["h"] == 1) & (df["n"] == 2000)]["z"].mean()
-    axes[0].plot(n, z0 * np.sqrt(n / 2000), color=MUTED, linestyle="--", linewidth=1, label="grows like √(data)")
+    axes[0].plot(n, z0 * np.sqrt(n / 2000), color=MUTED, linestyle="--", linewidth=1, label="reference slope ∝ √n")
     axes[0].set_yscale("log")
-    style(axes[0], "Inherited watermark strength (held-out z, log scale)", "teacher texts the student trains on")
-    style(axes[1], "Detection rate of student texts (Li et al. optimal score)", "teacher texts the student trains on")
-    style(axes[2], "How much of it generalizes (held-out ÷ training-text z)", "teacher texts the student trains on")
+    style(axes[0], "Held-out expected z (log scale)", "number of training texts n")
+    style(axes[1], "Detection rate, p < 0.01 (Li et al. score, Δ = 0.001)", "number of training texts n")
+    style(axes[2], "Held-out expected z ÷ training-text expected z", "number of training texts n")
     axes[1].set_ylim(0, 1.02)
     axes[2].set_ylim(0, 1.02)
     for ax in axes:
@@ -131,9 +132,9 @@ def inheritance_grid():
         ax.set_xticklabels(["2k", "8k", "32k"])
         ax.minorticks_off()
         ax.legend(fontsize=7, frameon=False, labelcolor=INK)
-    save(fig, "2_inheritance_grid.png",
-         "2. More data steadily strengthens the inherited watermark; larger h needs much more data "
-         "(plain distillation, shaded = range over 3 keys)")
+    fig.text(0.01, 0.01, "Plain distillation; lines = mean over 3 watermark keys, shading = min–max.",
+             fontsize=7, color=MUTED)
+    save(fig, "2_inheritance_grid.png", bottom=0.04)
 
 
 # ---- 3. methods: watermark vs quality cost ---------------------------------------------------
@@ -169,17 +170,14 @@ def objectives():
     sweep("softrev_ce0.75_data8000_h2", "beta", [1.5, 2.0, 3.0], "#eda100", "reverse KL + CE (α = 0.75), 8k", "^")
     sweep("softrev_ce0.75_data32000_h2", "beta", [0.5, 1.0, 1.5, 3.0], "#008300",
           "reverse KL + CE (α = 0.75), 32k", "P", "β = 3")
-    ax.axvspan(0.012, 0.03, color=GRID, alpha=0.6, linewidth=0, label="normal-text repetition")
+    ax.axvline(NORMAL_REP, color=REF_RED, linestyle=":", linewidth=1.8, label="normal (unwatermarked) text repetition")
     ax.set_xscale("log")
     ax.set_xlim(0.012, 0.9)
     ax.set_ylim(0, 1.02)
-    style(ax, "Each point is one trained student (h = 2). Up = more watermark, right = more repetitive text",
-          "3-gram repetition rate of the student's text (log scale)",
-          "detection rate (Li et al. optimal score)")
-    ax.legend(fontsize=7, frameon=False, labelcolor=INK, loc="lower right")
-    save(fig, "3_objectives.png",
-         "3. Key-aware training adds watermark but usually makes text more repetitive;\n"
-         "    reverse KL + CE with more data gets the most watermark for the least repetition")
+    style(ax, "Trained students, h = 2", "3-gram repetition rate of student text (log scale)",
+          "detection rate, p < 0.01 (Li et al. score, Δ = 0.001)")
+    ax.legend(fontsize=7, frameon=False, labelcolor=INK, loc="upper right")
+    save(fig, "3_objectives.png")
 
 
 # ---- 4. detectors ----------------------------------------------------------------------------
@@ -199,19 +197,18 @@ def detectors():
         s = df[df["kind"] == kind]
         ax.scatter(s["ars"], s["opt"], s=22, color=color, edgecolor=SURFACE, linewidth=0.6, alpha=0.85,
                    label=f"{kind} ({len(s)} students)")
-    lines = []
+    lines = ["Students with detection ≥ 0.1 under either score:"]
     for kind in ("plain distillation", "key-aware training"):
-        s = df[(df["kind"] == kind) & ((df["ars"] >= 0.1) | (df["opt"] >= 0.1))]  # skip students neither detects
-        lines.append(f"{kind}: better for {(s['opt'] > s['ars']).mean():.0%} of {len(s)} detectable "
-                     f"students,\n    average {100 * (s['opt'] - s['ars']).mean():+.1f} points")
+        s = df[(df["kind"] == kind) & ((df["ars"] >= 0.1) | (df["opt"] >= 0.1))]
+        lines.append(f"{kind}: Li et al. > Aaronson for {(s['opt'] > s['ars']).sum()}/{len(s)}, "
+                     f"mean difference {100 * (s['opt'] - s['ars']).mean():+.1f} points")
     ax.text(0.03, 0.97, "\n".join(lines), transform=ax.transAxes, fontsize=7.5, color=INK, va="top")
     ax.set_xlim(0, 1.02)
     ax.set_ylim(0, 1.02)
-    style(ax, "Detection rate of each trained student under two scores", "Aaronson's score −log(1−Y)",
-          "Li et al.'s optimal score (Δ = 0.001)")
+    style(ax, "Detection rate (p < 0.01) of each trained student", "Aaronson score −log(1−Y)",
+          "Li et al. score (Δ = 0.001)")
     ax.legend(fontsize=7, frameon=False, labelcolor=INK, loc="lower right")
-    save(fig, "4_detectors.png", "4. Li et al.'s optimal score finds more watermark after plain distillation;\n"
-         "    after key-aware training it depends on the method")
+    save(fig, "4_detectors.png")
 
 
 if __name__ == "__main__":
