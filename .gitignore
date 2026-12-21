@@ -3,3 +3,5 @@ slurm/logs/
 __pycache__/
 *.pyc
 .pytest_cache/
+collect_*.log
+overnight_*.log
