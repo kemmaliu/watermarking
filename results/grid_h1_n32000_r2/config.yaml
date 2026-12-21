@@ -1,0 +1,66 @@
+exp_name: grid_h1_n32000_r2
+output_dir: /n/netscratch/sur_lab/Everyone/kemmaliu/wmdistill_runs
+seed: 2
+device: auto
+teacher:
+  model: HuggingFaceTB/SmolLM2-360M
+  dtype: float32
+student:
+  model: HuggingFaceTB/SmolLM2-135M
+  dtype: float32
+  train_dtype: float32
+watermarks:
+- gumbel
+lambdas:
+- 0.0
+betas:
+- 0.0
+- 0.25
+- 0.5
+- 0.75
+- 1.0
+watermark:
+  key: 49979687
+  seed_scheme: context
+  context_width: 1
+  skip_repeated_context: true
+prompts:
+  source: hf
+  dataset: allenai/c4
+  subset: realnewslike
+  split: train
+  text_field: text
+  prompt_tokens: 50
+  min_extra_tokens: 0
+  n_train: 32000
+  n_eval: 200
+generation:
+  max_new_tokens: 128
+  batch_size: 128
+  temperature: 1.0
+train:
+  epochs: 4
+  max_steps: null
+  batch_size: 8
+  grad_accum: 1
+  lr: 2.0e-05
+  warmup_frac: 0.05
+  weight_decay: 0.0
+  max_grad_norm: 1.0
+  amp: bf16
+  gradient_checkpointing: false
+  objective: stat
+  alpha: 0.0
+  soft_kl: forward
+  stat_loss: match
+  stat_chunk: 256
+  train_on_prompt: false
+  log_every: 10
+  save_model: false
+  data_seed: 2
+eval:
+  samples_per_prompt: 1
+  alpha: 0.01
+  teacher_ppl: true
+  ppl_batch_size: 16
+  diag_samples: 200

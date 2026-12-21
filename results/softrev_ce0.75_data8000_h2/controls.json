@@ -9,7 +9,7 @@
       "mean_z_per_token": 2.8099215391617935,
       "mean_scored_tokens": 125.395,
       "rep3_rate": 0.020000000000000014,
-      "teacher_ppl": 24.83404230332363
+      "teacher_ppl": 24.834042776995403
     },
     "teacher_plain": {
       "n_samples": 200,
@@ -20,7 +20,7 @@
       "mean_z_per_token": -0.0067073006348339305,
       "mean_scored_tokens": 125.81,
       "rep3_rate": 0.01690476190476191,
-      "teacher_ppl": 24.478635865891768
+      "teacher_ppl": 24.478638900695977
     },
     "student_base": {
       "n_samples": 200,
@@ -31,7 +31,7 @@
       "mean_z_per_token": 0.00043491934085903737,
       "mean_scored_tokens": 125.365,
       "rep3_rate": 0.020396825396825396,
-      "teacher_ppl": 51.14267686158552,
+      "teacher_ppl": 51.14266564369155,
       "train_expected_z": 0.0008561854523362703,
       "heldout_expected_z": 0.001627506739412148,
       "heldout_teacher_z": 2.9235646596060647,

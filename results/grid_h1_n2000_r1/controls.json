@@ -1,0 +1,41 @@
+{
+  "gumbel": {
+    "teacher_watermarked": {
+      "n_samples": 200,
+      "detect_rate": 1.0,
+      "alpha": 0.01,
+      "median_pvalue": 1.747507040638976e-56,
+      "mean_log10_pvalue": -57.24242277390797,
+      "mean_z_per_token": 2.2369079661345483,
+      "mean_scored_tokens": 118.575,
+      "rep3_rate": 0.03452380952380953,
+      "teacher_ppl": 25.195088735903823
+    },
+    "teacher_plain": {
+      "n_samples": 200,
+      "detect_rate": 0.03,
+      "alpha": 0.01,
+      "median_pvalue": 0.3838595115636938,
+      "mean_log10_pvalue": -0.5383001407407633,
+      "mean_z_per_token": 0.024570870877106393,
+      "mean_scored_tokens": 121.355,
+      "rep3_rate": 0.017698412698412703,
+      "teacher_ppl": 23.899107929555775
+    },
+    "student_base": {
+      "n_samples": 200,
+      "detect_rate": 0.035,
+      "alpha": 0.01,
+      "median_pvalue": 0.3734296990255094,
+      "mean_log10_pvalue": -0.5769131753386643,
+      "mean_z_per_token": 0.03178306788044063,
+      "mean_scored_tokens": 121.405,
+      "rep3_rate": 0.01952380952380953,
+      "teacher_ppl": 47.41517737261192,
+      "train_expected_z": 0.018635447695933543,
+      "heldout_expected_z": 0.020010119607820464,
+      "heldout_teacher_z": 2.9521304313163683,
+      "heldout_kl_to_teacher": 0.4447994316817123
+    }
+  }
+}
